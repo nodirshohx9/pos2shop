@@ -7,6 +7,8 @@ export default async function TelegramPage() {
   const shop = await getMyShop();
   if (!shop) return null;
 
+  const botUsername = process.env.TELEGRAM_BOT_USERNAME || "Post2ShopBot";
+
   const supabase = await createClient();
   const { data: channel } = await supabase
     .from("telegram_channels")
@@ -20,11 +22,13 @@ export default async function TelegramPage() {
       <div>
         <h1 className="text-2xl font-semibold">Telegram Integration</h1>
         <p className="text-sm text-neutral-500">
-          Connect your sales channel so new posts automatically become products.
+          Connect your sales channel so new posts automatically become products. Day-to-day, you don&apos;t need this
+          page at all — the bot itself walks you through connecting a channel via @{botUsername} → &quot;📢 Connect my
+          Telegram channel&quot;. Use this page only if your shop was created through the web Website Builder.
         </p>
       </div>
 
-      <TelegramConnect channel={channel} botUsername={process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "Post2ShopBot"} />
+      <TelegramConnect channel={channel} botUsername={botUsername} />
 
       <Card>
         <CardHeader>
@@ -34,12 +38,11 @@ export default async function TelegramPage() {
           <p>• The Telegram Bot API cannot read a channel&apos;s history from before the bot joined.</p>
           <p>
             • To import older posts, open them in Telegram and use &quot;Forward&quot; to send them to
-            @{process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "Post2ShopBot"} directly — the bot will detect and import
-            them.
+            @{botUsername} directly — the bot will ask you to confirm before importing.
           </p>
           <p>
             • If Telegram doesn&apos;t report a post as deleted, the product won&apos;t disappear automatically — hide or
-            delete it from the Products page.
+            delete it via /products in the bot, or from the Products page here.
           </p>
           <p>• Editing a channel post updates the matching product automatically, if Telegram sends the edit event.</p>
         </CardContent>

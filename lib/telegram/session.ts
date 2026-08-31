@@ -1,28 +1,41 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-export type OnboardingState =
+/**
+ * Telegram is the primary control surface, so all multi-step conversations
+ * (connecting a channel, editing a product field, confirming an old-post
+ * import) are driven by a state machine persisted in the
+ * `telegram_bot_sessions` table — never kept only in memory, so it survives
+ * serverless cold starts and multiple instances.
+ */
+export type BotState =
   | "idle"
-  | "awaiting_shop_name"
-  | "awaiting_slug"
-  | "awaiting_category"
-  | "awaiting_theme"
-  | "awaiting_seller_contact"
-  | "awaiting_channel_confirmation"
-  | "done";
+  | "awaiting_channel_shop_name"
+  | "awaiting_channel_shop_slug"
+  | "awaiting_channel_forward"
+  | "awaiting_product_field"
+  | "awaiting_import_confirmation";
 
-export interface OnboardingData {
-  shopId?: string;
+export interface BotSessionData {
+  // channel-connect flow
   name?: string;
   slug?: string;
-  category?: string;
-  theme?: string;
-  sellerContact?: string;
-  connectCode?: string;
+  // product field edit flow
+  productId?: string;
+  field?: "name" | "price" | "description" | "availability";
+  // old-post import confirmation
+  pendingImport?: {
+    shopId: string;
+    shopName: string;
+    telegramChannelId: number;
+    telegramMessageId: number;
+    caption: string;
+    imageUrls: string[];
+  };
 }
 
 export interface BotSession {
-  state: OnboardingState;
-  data: OnboardingData;
+  state: BotState;
+  data: BotSessionData;
 }
 
 export async function getSession(db: SupabaseClient, telegramUserId: number): Promise<BotSession> {
@@ -33,7 +46,7 @@ export async function getSession(db: SupabaseClient, telegramUserId: number): Pr
     .maybeSingle();
 
   if (!data) return { state: "idle", data: {} };
-  return { state: data.state as OnboardingState, data: (data.data as OnboardingData) ?? {} };
+  return { state: data.state as BotState, data: (data.data as BotSessionData) ?? {} };
 }
 
 export async function setSession(

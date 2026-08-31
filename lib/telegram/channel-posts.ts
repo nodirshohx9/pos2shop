@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getFileUrl, inlineKeyboard, sendMessage } from "./api";
+import { getFileUrl, sendMessage } from "./api";
+import { setSession } from "./session";
 import { ingestTelegramPost } from "@/lib/products/ingest";
-import { publicProductUrl } from "@/lib/constants";
+import { productAddedMessage, missingFieldQuestion } from "./product-format";
 import type { TgMessage } from "./types";
 import type { Plan } from "@/types";
 
@@ -21,8 +22,11 @@ async function findChannel(db: SupabaseClient, telegramChannelId: number): Promi
 }
 
 /**
- * Handles a `/connect CODE` message posted inside a not-yet-linked channel.
- * Returns true if the message was a connect attempt (handled either way).
+ * Handles a `/connect CODE` message posted inside a not-yet-linked channel —
+ * the fallback pairing method for shops created via the web Website Builder
+ * (app/onboarding/create), where there's no Telegram conversation to forward
+ * a message through. The bot-conversation flow (lib/telegram/channel-connect.ts)
+ * is the primary method for shops created via /start.
  */
 async function tryHandleConnectCommand(db: SupabaseClient, message: TgMessage): Promise<boolean> {
   const text = (message.text || message.caption || "").trim();
@@ -37,23 +41,19 @@ async function tryHandleConnectCommand(db: SupabaseClient, message: TgMessage): 
     .maybeSingle();
 
   if (!codeRow || codeRow.used || new Date(codeRow.expires_at) < new Date()) {
-    // We can't DM the channel meaningfully without admin context; nothing to
-    // do here besides silently ignore — the seller will notice via /myshop.
     return true;
   }
 
-  await db
-    .from("telegram_channels")
-    .upsert(
-      {
-        shop_id: codeRow.shop_id,
-        telegram_channel_id: message.chat.id,
-        channel_username: message.chat.username ?? null,
-        channel_title: message.chat.title ?? null,
-        status: "active",
-      },
-      { onConflict: "telegram_channel_id" }
-    );
+  await db.from("telegram_channels").upsert(
+    {
+      shop_id: codeRow.shop_id,
+      telegram_channel_id: message.chat.id,
+      channel_username: message.chat.username ?? null,
+      channel_title: message.chat.title ?? null,
+      status: "active",
+    },
+    { onConflict: "telegram_channel_id" }
+  );
 
   await db.from("channel_connect_codes").update({ used: true }).eq("id", codeRow.id);
 
@@ -70,24 +70,45 @@ async function tryHandleConnectCommand(db: SupabaseClient, message: TgMessage): 
 
 async function resolveImageUrls(message: TgMessage): Promise<string[]> {
   if (!message.photo || message.photo.length === 0) return [];
-  // Telegram sends multiple resolutions of the same photo; use the largest.
   const largest = message.photo[message.photo.length - 1];
   try {
-    const url = await getFileUrl(largest.file_id);
-    return [url];
+    return [await getFileUrl(largest.file_id)];
   } catch {
     return [];
   }
 }
 
-async function notifyOwner(db: SupabaseClient, shopId: string, text: string, buttons?: Parameters<typeof inlineKeyboard>[0]) {
+async function notifyOwner(db: SupabaseClient, shopId: string, text: string, keyboard?: ReturnType<typeof import("./api").inlineKeyboard>) {
   const { data: shop } = await db.from("shops").select("telegram_owner_id").eq("id", shopId).maybeSingle();
-  if (!shop?.telegram_owner_id) return;
-  await sendMessage(shop.telegram_owner_id, text, buttons ? { replyMarkup: inlineKeyboard(buttons) } : undefined);
+  if (!shop?.telegram_owner_id) return null;
+  await sendMessage(shop.telegram_owner_id, text, keyboard ? { replyMarkup: keyboard } : undefined);
+  return shop.telegram_owner_id as number;
 }
 
 /**
- * Handles a new `channel_post` update.
+ * After a product is created/updated, tell the seller. If a critical field
+ * (currently: price) is missing, ask for it directly in the DM instead of
+ * pointing them at the dashboard — their next private reply fills it in
+ * (see lib/telegram/product-commands.ts handleProductFieldReply, which
+ * shares the same "awaiting_product_field" session state).
+ */
+async function notifyProductResult(db: SupabaseClient, shopId: string, productId: string, warnings: string[]) {
+  const { data: product } = await db.from("products").select("*, shops(slug)").eq("id", productId).single();
+  if (!product) return;
+  const shopSlug = (product.shops as unknown as { slug: string } | null)?.slug;
+
+  const { text, keyboard } = productAddedMessage(product, shopSlug);
+  const warningLine = warnings.length ? `\n\n⚠️ ${warnings.join("\n")}` : "";
+  const ownerId = await notifyOwner(db, shopId, `✅ Mahsulot qo'shildi\n\n${text}${warningLine}`, keyboard);
+
+  if (ownerId && product.price === null) {
+    await setSession(db, ownerId, { state: "awaiting_product_field", data: { productId, field: "price" } });
+    await sendMessage(ownerId, missingFieldQuestion("price"));
+  }
+}
+
+/**
+ * Handles a new `channel_post` update from a connected channel.
  */
 export async function handleChannelPost(db: SupabaseClient, message: TgMessage) {
   if (await tryHandleConnectCommand(db, message)) return;
@@ -165,27 +186,12 @@ export async function handleChannelPost(db: SupabaseClient, message: TgMessage) 
   });
 
   if (result.ok && result.productId) {
-    const { data: product } = await db
-      .from("products")
-      .select("name, price, currency, slug, shops(slug)")
-      .eq("id", result.productId)
-      .single();
-    const shopSlug = (product?.shops as unknown as { slug: string } | null)?.slug;
-    const priceLine = product?.price ? `${product.price.toLocaleString()} ${product.currency}` : "narx ko'rsatilmagan";
-
-    await notifyOwner(
-      db,
-      channel.shop_id,
-      `✅ Mahsulot qo'shildi\n\n*${product?.name}*\n${priceLine}${result.warnings.length ? `\n\n⚠️ ${result.warnings.join("\n")}` : ""}`,
-      shopSlug && product
-        ? [[{ text: "🔗 Ko'rish", url: publicProductUrl(shopSlug, product.slug) }, { text: "🙈 Yashirish", callback_data: `hide:${result.productId}` }]]
-        : undefined
-    );
+    await notifyProductResult(db, channel.shop_id, result.productId, result.warnings);
   } else {
     await notifyOwner(
       db,
       channel.shop_id,
-      `⚠️ Ushbu postni tushuna olmadim.\n\n${result.reason ?? ""}\n\nIltimos, mahsulot nomi va narxini aniqroq yozing, yoki mahsulotni dashboard orqali qo'lda qo'shing/tahrirlang.`
+      `⚠️ Ushbu postni tushuna olmadim.\n\n${result.reason ?? ""}\n\nMahsulot nomi va narxini aniqroq yozib, qaytadan urinib ko'ring, yoki /products orqali qo'lda tahrirlang.`
     );
   }
 }
@@ -222,61 +228,6 @@ export async function handleEditedChannelPost(db: SupabaseClient, message: TgMes
   });
 
   if (result.ok && result.isUpdate) {
-    await notifyOwner(db, channel.shop_id, `♻️ Mahsulot yangilandi (kanal postidan).`);
+    await notifyOwner(db, channel.shop_id, "♻️ Mahsulot yangilandi (kanal postidan).");
   }
-}
-
-/**
- * Handles a forwarded channel post sent directly to the bot in a private
- * chat — the documented workaround for importing posts published before the
- * bot was added to the channel (Telegram's Bot API has no channel history
- * endpoint).
- */
-export async function handleForwardedMessage(db: SupabaseClient, message: TgMessage): Promise<boolean> {
-  if (!message.forward_from_chat || message.forward_from_chat.type !== "channel" || !message.forward_from_message_id) {
-    return false;
-  }
-
-  const channel = await findChannel(db, message.forward_from_chat.id);
-  if (!channel) {
-    await sendMessage(
-      message.chat.id,
-      "Bu kanal hali do'koningizga ulanmagan. Avval kanalni ulang (/myshop orqali holatni tekshiring), keyin eski postlarni forward qiling."
-    );
-    return true;
-  }
-
-  const caption = message.caption || message.text || "";
-  const imageUrls = await resolveImageUrls(message);
-  const { data: shopRow } = await db.from("shops").select("plan").eq("id", channel.shop_id).single();
-  const plan = (shopRow?.plan ?? "free") as Plan;
-
-  const result = await ingestTelegramPost(db, {
-    shopId: channel.shop_id,
-    shopPlan: plan,
-    telegramChannelId: message.forward_from_chat.id,
-    telegramMessageId: message.forward_from_message_id,
-    messageType: "forwarded",
-    caption,
-    imageUrls,
-  });
-
-  await db.from("telegram_messages").insert({
-    shop_id: channel.shop_id,
-    telegram_channel_id: message.forward_from_chat.id,
-    telegram_message_id: message.forward_from_message_id,
-    message_type: "forwarded",
-    raw_payload: message,
-    processed: result.ok,
-    product_id: result.productId ?? null,
-  });
-
-  await sendMessage(
-    message.chat.id,
-    result.ok
-      ? `✅ Eski post import qilindi${result.isUpdate ? " (yangilandi)" : ""}.`
-      : `⚠️ Import qilib bo'lmadi: ${result.reason ?? "noma'lum xato"}`
-  );
-
-  return true;
 }

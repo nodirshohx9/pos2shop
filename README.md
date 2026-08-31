@@ -2,72 +2,86 @@
 
 **Sell on Telegram. Your website updates itself.**
 
-Post2Shop turns a Telegram sales channel into an automatically updated online
-store. Sellers keep doing what they already do — post a product photo +
-caption in their Telegram channel — and Post2Shop's bot reads the post,
-extracts structured product data, and creates/updates a public web shop
-automatically. No double data entry.
+Post2Shop is **Telegram-first**. A seller's entire day-to-day workflow —
+creating a shop, connecting a channel, adding/editing products, hiding items
+— happens by chatting with the bot. The website exists for three things:
+public storefronts, the (optional) seller dashboard for deeper management,
+and a "Website Builder" onboarding flow for sellers who'd rather not use
+Telegram to set up their shop. The core product loop is entirely inside
+Telegram.
 
 ---
 
-## 1. What's implemented
+## 1. What was implemented
 
-- **Telegram bot onboarding** (`lib/telegram/onboarding.ts`) — `/start` walks
-  a seller through creating a shop (name, slug, category, theme, contact),
-  entirely inside Telegram, with inline-keyboard prompts.
-- **Channel connection** (`lib/telegram/channel-posts.ts`) — a seller adds the
-  bot as channel admin, then posts a one-time `/connect CODE` message in the
-  channel to link it to their shop.
-- **Automatic product ingestion** — new channel posts (`channel_post`),
-  edits (`edited_channel_post`), and manually forwarded old posts are all
-  parsed into structured products via one shared pipeline
-  (`lib/products/ingest.ts`).
-- **AI provider abstraction** (`lib/ai/`) — a zero-dependency regex/heuristic
-  **mock parser** works out of the box; an **Anthropic** provider can be
-  enabled with an API key. Every AI output is run through
-  `sanitizeAgainstSource()`, which strips any price/size/color/delivery claim
-  that isn't independently verifiable in the original caption — the model
-  can polish copy, but it cannot invent facts.
-- **Public storefront** (`/shop/[slug]`, `/shop/[slug]/[productSlug]`) — 5
-  selectable visual themes (Minimal, Fashion, Premium, Electronics,
-  Universal), search + category filter, responsive product grid, image
-  gallery, and a Telegram order CTA.
-- **Seller dashboard** (`/dashboard`) — overview stats, product management
-  (edit, hide/publish, mark out of stock, delete, reorder/remove images),
-  a Telegram-CTA-click "leads" list, basic analytics, shop settings (logo
-  upload, theme, contact), and the channel-connect flow.
-- **Admin panel** (`/admin`) — totals (users/shops/products/channels), recent
-  shops, and a per-shop detail view.
-- **Dev mode** (`/dev/mock-telegram`) — simulate an incoming Telegram post
-  (paste a caption, optional image URL) and watch it flow through the real
-  parsing → product pipeline, with zero Telegram/AI credentials.
-- **Plan/limit scaffolding** (`lib/plans.ts`) — Free/Pro/Business limits
-  (product cap, branding, themes, analytics tier) are enforced in the
-  ingestion pipeline and the settings UI. No real billing.
-- **Database schema + RLS** (`supabase/migrations/`) — full Postgres schema
-  for shops, telegram channels, products, images, variants, message logs, AI
-  parsing logs, analytics events, subscriptions, and bot conversation state,
-  with Row Level Security policies.
+### Telegram bot (the primary interface)
+- **Main menu** on `/start`: 🛍 Create a website · 📢 Connect my Telegram
+  channel · ⚙️ My shops · ❓ Help ([lib/telegram/menu.ts](lib/telegram/menu.ts)).
+- **Channel-connect flow**, entirely inside the bot ([lib/telegram/channel-connect.ts](lib/telegram/channel-connect.ts)):
+  ask shop name → ask slug → instructions to add the bot as channel admin →
+  seller **forwards any message from the channel** to the bot → the bot
+  verifies it's actually an admin there (`getChatMember`) → creates the shop
+  + channel record → confirms with an "Open Store" button.
+- **Automatic product ingestion** from real channel posts, edits, and
+  forwarded old posts, all through one shared pipeline
+  ([lib/products/ingest.ts](lib/products/ingest.ts)). If a critical field
+  (price) is missing, the bot DMs the seller **"⚠️ I need one more detail —
+  Price?"** and their next reply fills it in directly — no dashboard trip.
+- **Old-post import with confirmation**: forwarding a post from an
+  *already-connected* channel prompts "Import this into `<Shop>`? ✅/❌"
+  before creating anything.
+- **Bot-native product management**: `/myshops`, `/products`, and inline
+  `[View] [Edit] [Hide]` buttons per product
+  ([lib/telegram/shop-commands.ts](lib/telegram/shop-commands.ts),
+  [lib/telegram/product-commands.ts](lib/telegram/product-commands.ts)).
+  Editing name/price/description/availability happens by replying to the
+  bot's question directly in chat — never routed to the dashboard for these.
+- **Persisted conversation state** — every multi-step flow (channel connect,
+  field edits, import confirmations) is stored in the `telegram_bot_sessions`
+  table ([lib/telegram/session.ts](lib/telegram/session.ts)), not in memory,
+  so it survives serverless cold starts.
+- **Mock mode, no bot token required** — when `TELEGRAM_BOT_TOKEN` is unset,
+  every outgoing Telegram API call is intercepted and recorded instead of
+  failing ([lib/telegram/api.ts](lib/telegram/api.ts)). `/dev/mock-bot` is a
+  small chat UI that drives the *exact same* conversation handlers
+  ([lib/telegram/dispatch.ts](lib/telegram/dispatch.ts)) end-to-end.
 
-## 2. What currently works right now (no credentials)
+### AI parsing (unchanged core guarantee)
+A zero-dependency regex/heuristic parser works with no API key; an optional
+Anthropic provider can be enabled. Every AI output is sanitized against the
+source caption — price/size/color/delivery claims that aren't textually
+verifiable are stripped, never invented ([lib/ai/](lib/ai)).
 
-Without any Telegram or AI credentials, and using only a free Supabase
-project:
+### Website (secondary interface)
+- **Public storefront** — `/shop/[slug]`, 5 themes, search/filter, Telegram
+  order CTA. Unchanged and fully working.
+- **Website Builder** (`/onboarding/create`) — the destination for the bot's
+  "🛍 Create a website" button. A short logged-in web form (name, slug,
+  category, theme) creates a shop without needing a Telegram channel at all.
+  Its owner can connect a channel later from `/dashboard/telegram` (a
+  `/connect CODE` message posted in the channel — the fallback pairing method
+  for shops that didn't originate from the bot's conversational flow).
+- **Seller dashboard** (`/dashboard`) — optional, for advanced/bulk
+  management. A normal seller never needs to open it.
+- **Admin panel** (`/admin`) — totals, recent shops, per-shop detail.
 
-- The marketing home page, login/signup, and dev tools.
-- `/dev/mock-telegram` → creates real products in a real shop via the same
-  code path the Telegram webhook uses.
-- The public storefront and product pages for that shop, in all 5 themes.
-- The full seller dashboard (once you link a shop to your account — see
-  below).
-- The admin panel (once your profile is flagged `is_admin`).
+## 2. What currently works right now
+
+- **Without any credentials at all** (just a Supabase project): the full
+  Telegram conversation via `/dev/mock-bot` — main menu, channel connect,
+  channel-post ingestion, missing-field follow-up, `/myshops`/`/products`,
+  product editing, old-post import — every flow described above, verified
+  end-to-end.
+- The public storefront, dashboard, admin panel, and Website Builder.
+- `/dev/mock-telegram` — a lower-level tool that calls the ingestion pipeline
+  directly (useful for testing just the parser, without the conversation).
 
 ## 3. What requires credentials
 
 | Feature | Requires |
 |---|---|
 | Everything in the app | A Supabase project (free tier is fine) |
-| Real Telegram bot / onboarding / auto-import | `TELEGRAM_BOT_TOKEN`, a public HTTPS URL for the webhook |
+| Real Telegram bot (talking to actual Telegram, not `/dev/mock-bot`) | `TELEGRAM_BOT_TOKEN`, a public HTTPS URL for the webhook |
 | AI-assisted parsing/copy (optional) | `ANTHROPIC_API_KEY` (otherwise the built-in heuristic parser is used, with identical guardrails) |
 
 ## 4. Environment variables
@@ -78,11 +92,11 @@ See [`.env.example`](.env.example) for the full annotated list. Summary:
 NEXT_PUBLIC_SUPABASE_URL          # required
 NEXT_PUBLIC_SUPABASE_ANON_KEY     # required
 SUPABASE_SERVICE_ROLE_KEY         # required (server-only)
-NEXT_PUBLIC_APP_URL               # required (used to build shop links)
+NEXT_PUBLIC_APP_URL               # required (used to build shop links, bot buttons)
 
-TELEGRAM_BOT_TOKEN                # optional — enables the real bot
-NEXT_PUBLIC_TELEGRAM_BOT_USERNAME # optional — shown in UI copy
-TELEGRAM_WEBHOOK_SECRET           # optional — required if TELEGRAM_BOT_TOKEN is set
+TELEGRAM_BOT_TOKEN                # optional — unset = mock mode (/dev/mock-bot)
+TELEGRAM_BOT_USERNAME             # optional — shown in bot messages + homepage CTA
+TELEGRAM_WEBHOOK_SECRET           # optional — required once TELEGRAM_BOT_TOKEN is set
 
 AI_PROVIDER=mock                  # "mock" (default) or "anthropic"
 ANTHROPIC_API_KEY                 # optional
@@ -100,10 +114,8 @@ ANTHROPIC_MODEL=claude-sonnet-5   # optional
    - [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) — schema, triggers, RLS.
    - [`supabase/migrations/0002_storage.sql`](supabase/migrations/0002_storage.sql) — the public `shop-logos` bucket + policies.
 4. Authentication → Providers → Email: for local testing, turn **off**
-   "Confirm email" so signup logs you in immediately (or check your inbox if
-   you leave it on).
-5. (Optional, for the admin panel) After creating your dashboard account,
-   run in the SQL Editor:
+   "Confirm email" so signup logs you in immediately.
+5. (Optional, for the admin panel) After creating your dashboard account:
    ```sql
    update public.profiles set is_admin = true where email = 'you@example.com';
    ```
@@ -118,104 +130,143 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-Useful checks:
-
 ```bash
 npm run typecheck
 npm run lint
 npm run build
 ```
 
-## 7. Testing with mock Telegram posts (no bot needed)
+## 7. Testing the Telegram flows without a real bot token
 
-1. Go to `/dev/mock-telegram`.
-2. Click **Create demo shop** if no shop exists yet.
-3. Paste a caption, e.g.:
+Leave `TELEGRAM_BOT_TOKEN` unset and go to **`/dev/mock-bot`**. It's a chat
+UI backed by `/api/dev/mock-bot-update`, which feeds synthetic Telegram
+updates into `processTelegramUpdate()` — the *same* function the real
+webhook calls — and shows you the bot's replies, including tappable inline
+buttons. You can:
+
+- Send `/start` and walk the main menu.
+- Tap "📢 Connect my Telegram channel", give it a name/slug, then use the
+  "Simulate forwarding a channel post" panel to fake a forwarded message from
+  a channel (any numeric channel id, e.g. `-1001111111111`) — the bot treats
+  the bot as always-admin in mock mode, so the channel connects immediately.
+- Use the same forward panel again with a real caption + the *same* channel
+  id to simulate a live channel post arriving.
+- Type replies to the bot's follow-up questions (missing price, field edits)
+  directly in the text box.
+- Run `/myshops`, `/products`, tap `Edit`/`Hide` on a product.
+
+`/dev/mock-telegram` is a separate, lower-level tool for testing just the
+parsing → product pipeline (paste a caption, optional image URL, no
+conversation).
+
+Both dev routes hard-check `NODE_ENV !== "production"` and refuse to run
+otherwise.
+
+## 8. Connecting a real Telegram bot
+
+### Creating the bot with BotFather
+1. Open Telegram, message [@BotFather](https://t.me/BotFather).
+2. Send `/newbot`, give it a display name, then a username ending in `bot`
+   (e.g. `Post2ShopBot`).
+3. BotFather replies with an API token — copy it.
+
+### Where to paste the token
+In `.env.local` (or your Vercel project's environment variables):
+```
+TELEGRAM_BOT_TOKEN=123456789:AAExampleTokenFromBotFather
+TELEGRAM_BOT_USERNAME=Post2ShopBot
+TELEGRAM_WEBHOOK_SECRET=<run: openssl rand -hex 32>
+```
+As soon as `TELEGRAM_BOT_TOKEN` is set, mock mode turns off — `/dev/mock-bot`
+will refuse to run, and the bot only responds to real Telegram messages via
+the webhook.
+
+### Starting the bot locally
+Telegram needs a public HTTPS URL to send updates to, so for local testing
+tunnel your dev server, e.g. with [ngrok](https://ngrok.com):
+```bash
+npm run dev
+ngrok http 3000
+```
+Then register the webhook with the tunnel's URL:
+```bash
+npm run webhook:set -- https://<your-ngrok-id>.ngrok-free.app
+```
+(This calls Telegram's `setWebhook` with your URL + secret token — see
+`scripts/set-telegram-webhook.mjs`.)
+
+### Testing /start
+In Telegram, search for your bot's username and send `/start`. You should
+immediately get the 4-button main menu.
+
+### Connecting a test Telegram channel
+1. Create a Telegram channel (or use an existing test one) if you don't have
+   one — Telegram → New Channel.
+2. In your channel: **Administrators → Add Administrator** → add your bot.
+   (Bots only receive channel posts when they're an admin.)
+3. In the bot chat: `/start` → **📢 Connect my Telegram channel** → answer
+   shop name and slug.
+4. Open your channel, pick any existing message (or post a throwaway one),
+   tap **Forward**, and send it to your bot's private chat.
+5. The bot verifies it's an admin of that channel and replies **"✅ Channel
+   connected!"** with an "Open Store" button.
+
+### Testing a real channel product post
+1. In your now-connected channel, post a photo with a caption like:
    ```
    Nike Air Max
-   750000
+   750 000 so'm
    40-44 razmer
    Toshkent bo'ylab dostavka bor
    Buyurtma uchun @sellername
    ```
-4. Submit — this calls the exact same `ingestTelegramPost()` pipeline the
-   real Telegram webhook uses.
-5. View the result at `/shop/<demo-shop-slug>`.
-
-This endpoint (`/api/dev/mock-import`) and page are automatically disabled
-when `NODE_ENV=production`.
-
-## 8. Connecting a real Telegram bot
-
-1. Message [@BotFather](https://t.me/BotFather) → `/newbot` → follow the
-   prompts → copy the token.
-2. Set `TELEGRAM_BOT_TOKEN` and `NEXT_PUBLIC_TELEGRAM_BOT_USERNAME` in your
-   environment.
-3. Generate a webhook secret: `openssl rand -hex 32` → set as
-   `TELEGRAM_WEBHOOK_SECRET`.
-4. Deploy (or tunnel your local server with something like `ngrok http 3000`
-   to get a public HTTPS URL).
-5. Register the webhook:
-   ```bash
-   npm run webhook:set -- https://your-public-url.example.com
-   ```
-   (this calls Telegram's `setWebhook` with your URL + secret token — see
-   `scripts/set-telegram-webhook.mjs`).
-6. In Telegram, message your bot: `/start`.
-
-## 9. Connecting a real Telegram sales channel
-
-1. In your Telegram channel, **Administrators → Add Administrator** → add
-   your bot. (Bots only receive channel posts when they're an admin — being
-   a plain member isn't enough, and isn't possible for bots in channels.)
-2. In the bot chat, finish onboarding (or send `/myshop` if you already have
-   a shop) to get a `/connect CODE` message.
-3. **Post that exact message** (`/connect ABC123`) as a message *in the
-   channel*. The bot detects it, links the channel to your shop, and DMs you
-   a confirmation. You can delete the verification post afterward.
-4. From then on, every new post in that channel is parsed and added to your
-   shop automatically. Editing a channel post updates the matching product
-   (if Telegram delivers the `edited_channel_post` event).
+2. Within a few seconds you should get a private DM from the bot: **"✅
+   Product added"** with the parsed name/price and `[View] [Edit] [Hide]`
+   buttons.
+3. Visit your shop (`NEXT_PUBLIC_APP_URL/shop/<slug>`) — the product is
+   there automatically.
+4. Try editing the channel post's caption — Telegram sends an
+   `edited_channel_post` update and the matching product updates in place.
 
 ### Known Telegram API limitations (by design, documented here)
-
 - **No channel history access.** The Bot API cannot retrieve messages posted
-  before the bot joined. Workaround: open an old post in the channel, tap
-  **Forward**, and send it directly to the bot in a private chat — the bot
-  detects `forward_from_chat` and imports it the same way.
+  before the bot joined. Workaround: forward the old post to the bot
+  directly — it detects `forward_from_chat` and, for an already-connected
+  channel, asks **"Import this product into `<Shop>`?"** before creating it.
 - **No reliable delete events.** If a seller deletes a channel post, Telegram
-  does not reliably notify bots. Post2Shop does not fake this — sellers hide
-  or delete the product manually from the dashboard.
+  does not reliably notify bots. Post2Shop does not fake this — hide/delete
+  the product via `/products` in the bot, or from the dashboard.
 - **Photo albums** (multiple photos in one post) arrive as several
   `channel_post` updates sharing a `media_group_id`, with only the first
-  carrying the caption. The webhook buffers this (see
-  `lib/telegram/channel-posts.ts`) and attaches extra photos to the product
-  created from the first message, on a best-effort basis.
+  carrying the caption. The webhook buffers this on a best-effort basis
+  ([lib/telegram/channel-posts.ts](lib/telegram/channel-posts.ts)) and
+  attaches extra photos to the product created from the first message.
 
-## 10. Linking your Telegram-created shop to the web dashboard
+## 9. The "Website Builder" path (no Telegram channel yet)
 
-Shops are created via the bot (so shop creation never requires a web
-account), but managing them from `/dashboard` requires a Supabase Auth
-login:
+Some sellers want a shop before they've decided on a channel, or prefer a
+web form. From the bot's main menu, **🛍 Create a website** opens
+`/onboarding/create` (requires a Supabase Auth login). It creates a shop tied
+to the web account directly (no `telegram_owner_id`). That shop can connect a
+channel later from `/dashboard/telegram`, which generates a `/connect CODE`
+message to post once in the channel — the fallback pairing method for shops
+that didn't originate from the bot's conversational flow.
 
-1. Sign up at `/login`.
-2. In Telegram, send the bot `/link`. It DMs you a one-time 6-character code
-   (15 min expiry).
-3. Go to `/onboarding/link`, enter the code. Your shop is now tied to your
-   account and `/dashboard` unlocks.
+Separately, any shop *can* be linked to a dashboard account after the fact:
+send the bot `/link` to get a one-time code, then redeem it at
+`/onboarding/link`.
 
-## 11. Deploying to Vercel
+## 10. Deploying to Vercel
 
 1. Push this repo to GitHub.
 2. Import it in [Vercel](https://vercel.com/new).
-3. Add all the environment variables from `.env.example` in the Vercel
-   project settings (Production + Preview as needed).
-4. Deploy. Note your production URL.
-5. Set `NEXT_PUBLIC_APP_URL` to that URL and redeploy (so bot-generated links
-   are correct).
-6. Point the Telegram webhook at it (§8, step 5) using your Vercel URL.
-7. Re-run the Supabase migrations against your production project if it's
-   different from the one you developed against.
+3. Add all the environment variables from `.env.example`.
+4. Deploy. Note your production URL, set `NEXT_PUBLIC_APP_URL` to it, and
+   redeploy (so bot-generated links/buttons are correct).
+5. Point the Telegram webhook at your Vercel URL (§8, "Starting the bot
+   locally" step, using the production URL instead of an ngrok tunnel).
+6. Re-run the Supabase migrations against your production project if it
+   differs from the one you developed against.
 
 ---
 
@@ -223,49 +274,67 @@ login:
 
 ```
 app/
-  page.tsx                     marketing home page
-  login/                       Supabase Auth sign in/up
-  onboarding/link/             redeem a bot-issued link code
-  dev/mock-telegram/           dev-only Telegram post simulator
-  shop/[slug]/                 public storefront
-  shop/[slug]/[productSlug]/   public product page
-  dashboard/                   seller dashboard (protected)
-  admin/                       internal admin panel (protected + is_admin)
-  api/telegram/webhook/        the one Telegram webhook endpoint
-  api/dev/                     dev-only mock endpoints (disabled in prod)
-  api/analytics/track/         client-side event beacon endpoint
+  page.tsx                      marketing home page — "Start with Telegram" is the primary CTA
+  login/                        Supabase Auth sign in/up
+  onboarding/create/            Website Builder (bot's "Create a website" destination)
+  onboarding/link/              redeem a bot-issued /link code to attach a shop to a web account
+  dev/mock-bot/                 dev-only: full Telegram conversation tester (mock mode)
+  dev/mock-telegram/            dev-only: raw parsing → product pipeline tester
+  shop/[slug]/                  public storefront
+  shop/[slug]/[productSlug]/    public product page
+  dashboard/                    seller dashboard (optional, protected)
+  admin/                        internal admin panel (protected + is_admin)
+  api/telegram/webhook/         the one real Telegram webhook endpoint
+  api/dev/                      dev-only mock endpoints (disabled in production)
+  api/analytics/track/          client-side event beacon endpoint
 components/
-  ui/                          small hand-rolled shadcn-style primitives
-  store/                       public storefront components
-  dashboard/                   dashboard components
-  dev/                         dev tool components
+  ui/                           small hand-rolled shadcn-style primitives
+  store/                        public storefront components
+  dashboard/                    dashboard + Website Builder + link-code components
+  dev/                          dev tool components (mock bot chat UI)
 lib/
-  telegram/                    Bot API client, onboarding FSM, channel-post handling
-  ai/                          provider abstraction, mock + Anthropic providers, extractor/sanitizer
-  products/                    the shared Telegram-post → product ingestion pipeline
-  supabase/                    server/browser/admin Supabase clients + middleware
-  analytics/                   event tracking + aggregation
+  telegram/
+    api.ts                      Bot API client + mock-mode outgoing-call interception
+    dispatch.ts                 single entry point: routes any Telegram update to the right handler
+    menu.ts                     /start main menu + its callbacks
+    channel-connect.ts          connect-channel flow, forward verification, old-post import offer
+    shop-commands.ts            /myshops, /products, shop-scoped product listing
+    product-commands.ts         product edit menu, field-edit conversation, hide/show, availability
+    channel-posts.ts            real channel_post / edited_channel_post ingestion + /connect CODE fallback
+    account-link.ts             /link — optional dashboard account linking
+    session.ts                  persisted conversation state (telegram_bot_sessions)
+    product-format.ts           shared "✅ Product added" card formatting
+  ai/                           provider abstraction, mock + Anthropic providers, extractor/sanitizer
+  products/                     the shared Telegram-post → product ingestion pipeline
+  supabase/                     server/browser/admin Supabase clients + middleware
+  analytics/                    event tracking + aggregation
   plans.ts, themes.ts, constants.ts, slug.ts, utils.ts
-types/                         shared TypeScript types (mirrors the DB schema)
-supabase/migrations/           SQL schema, RLS policies, storage bucket
-proxy.ts                       Next.js 16 "Proxy" (formerly middleware): auth guard + session refresh
+types/                          shared TypeScript types (mirrors the DB schema)
+supabase/migrations/            SQL schema, RLS policies, storage bucket
+proxy.ts                        Next.js 16 "Proxy" (formerly middleware): auth guard + session refresh
 scripts/set-telegram-webhook.mjs
 ```
 
 ## Security notes
 
-- All dashboard/admin routes are protected in `proxy.ts` (redirect to
-  `/login` when unauthenticated) and further scoped by Postgres RLS
+- All dashboard/admin/onboarding routes are protected in `proxy.ts` (redirect
+  to `/login` when unauthenticated) and further scoped by Postgres RLS
   (`auth.uid()` must own the shop).
 - `SUPABASE_SERVICE_ROLE_KEY` is only ever imported from server-only files
   (`lib/supabase/admin.ts`) used by the webhook, dev tools, and a few
   narrowly-scoped server actions — never bundled to the client.
 - The Telegram webhook verifies `X-Telegram-Bot-Api-Secret-Token` against
   `TELEGRAM_WEBHOOK_SECRET` before processing anything.
+- Every bot-driven product edit/hide/show verifies the caller's Telegram user
+  id actually owns the shop the product belongs to before writing
+  ([lib/telegram/product-commands.ts](lib/telegram/product-commands.ts)),
+  independent of Telegram-side authenticity (which the webhook secret + TLS
+  already establish).
 - Logo uploads are validated client-side (type + 2MB size) and storage RLS
   restricts writes to the owning shop's folder.
-- The dev-only mock-import routes and page hard-check
-  `NODE_ENV === "production"` and refuse to run.
+- The dev-only mock routes hard-check `NODE_ENV === "production"` (refuse to
+  run) and `/api/dev/mock-bot-update` additionally refuses to run once a real
+  `TELEGRAM_BOT_TOKEN` is configured.
 
 ## MVP scope boundaries (intentionally not built)
 
@@ -278,17 +347,16 @@ without a schema rewrite.
 ## Next 5 highest-priority improvements
 
 1. **Real billing** — wire `subscriptions`/`shops.plan` to a payment
-   provider (Stripe or a local Uzbekistan gateway like Payme/Click) instead
-   of the current manual plan field.
+   provider instead of the current manual plan field.
 2. **Robust media-group handling** — the current album buffering is
-   best-effort (time-window heuristic); a durable queue (e.g. a `pending_albums`
-   table with a short delayed job) would remove the race condition.
-3. **Multi-channel / multi-shop per seller** — today the schema supports it,
-   but the bot/dashboard UX assumes one shop per Telegram owner and one
-   active channel per shop.
-4. **Richer AI parsing** — category inference, multi-language normalization,
-   and using Telegram album captions across all images, still bounded by the
-   same no-fabrication sanitizer.
-5. **Real-time dashboard updates** — Supabase Realtime subscription on
-   `products`/`analytics_events` so the dashboard reflects new Telegram
-   posts without a manual refresh.
+   best-effort (time-window heuristic); a durable queue would remove the
+   race condition.
+3. **Multi-channel / multi-shop per seller in the bot UX** — `/myshops`
+   already lists multiple shops, but a seller with several channels has to
+   run the connect flow once per channel; batching or clearer channel
+   labeling would help at scale.
+4. **Richer bot-side editing** — image reordering/removal and variant
+   (size/color) editing currently require the dashboard; they could become
+   bot conversations too.
+5. **Real-time notifications** — Supabase Realtime so the dashboard reflects
+   bot-driven changes (new products, edits) without a manual refresh.
