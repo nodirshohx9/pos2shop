@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 
+// Reads TELEGRAM_BOT_USERNAME at request time instead of baking it into a
+// static build — otherwise `npm start` would keep serving whatever
+// username was set at the last `npm run build`, even after .env changes.
+export const dynamic = "force-dynamic";
+
 export default function Home() {
   const botUsername = process.env.TELEGRAM_BOT_USERNAME || "Post2ShopBot";
   const telegramUrl = `https://t.me/${botUsername}`;
