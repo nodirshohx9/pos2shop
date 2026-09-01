@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Lang } from "./i18n";
 
 /**
  * Telegram is the primary control surface, so all multi-step conversations
@@ -67,4 +68,26 @@ export async function setSession(
 
 export async function clearSession(db: SupabaseClient, telegramUserId: number): Promise<void> {
   await setSession(db, telegramUserId, { state: "idle", data: {} });
+}
+
+/**
+ * The seller's chosen bot language. Stored in the same row as the
+ * conversation state but as its own column, so it survives clearSession()
+ * and state resets. Returns null if the seller has never picked one yet —
+ * the caller should show the language picker in that case.
+ */
+export async function getLanguage(db: SupabaseClient, telegramUserId: number): Promise<Lang | null> {
+  const { data } = await db
+    .from("telegram_bot_sessions")
+    .select("language")
+    .eq("telegram_user_id", telegramUserId)
+    .maybeSingle();
+  return (data?.language as Lang | null) ?? null;
+}
+
+export async function setLanguage(db: SupabaseClient, telegramUserId: number, lang: Lang): Promise<void> {
+  await db.from("telegram_bot_sessions").upsert(
+    { telegram_user_id: telegramUserId, language: lang, updated_at: new Date().toISOString() },
+    { onConflict: "telegram_user_id" }
+  );
 }

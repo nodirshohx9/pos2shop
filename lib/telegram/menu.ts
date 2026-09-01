@@ -1,57 +1,57 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { inlineKeyboard, sendMessage } from "./api";
-import { clearSession } from "./session";
+import { clearSession, setLanguage } from "./session";
+import { t, LANGUAGES, type Lang } from "./i18n";
 
-const WELCOME = `👋 *Post2Shop*ga xush kelibsiz!
+export function languagePickerKeyboard() {
+  return inlineKeyboard([LANGUAGES.map((l) => ({ text: l.label, callback_data: `lang:${l.id}` }))]);
+}
 
-Telegram kanalingizdagi postlarni avtomatik onlayn do'konga aylantiring.
+export async function sendLanguagePicker(chatId: number, lang: Lang = "uz") {
+  await sendMessage(chatId, t(lang, "lang.prompt"), { replyMarkup: languagePickerKeyboard() });
+}
 
-Nima qilmoqchisiz?`;
-
-export function mainMenuKeyboard() {
+export function mainMenuKeyboard(lang: Lang) {
   return inlineKeyboard([
-    [{ text: "🛍 Do'kon (veb-sayt) yaratish", callback_data: "menu:create_website" }],
-    [{ text: "📢 Telegram kanalimni ulash", callback_data: "menu:connect_channel" }],
-    [{ text: "⚙️ Do'konlarim", callback_data: "menu:my_shops" }],
-    [{ text: "❓ Yordam", callback_data: "menu:help" }],
+    [{ text: t(lang, "menu.btn.createWebsite"), callback_data: "menu:create_website" }],
+    [{ text: t(lang, "menu.btn.connectChannel"), callback_data: "menu:connect_channel" }],
+    [{ text: t(lang, "menu.btn.myShops"), callback_data: "menu:my_shops" }],
+    [
+      { text: t(lang, "menu.btn.help"), callback_data: "menu:help" },
+      { text: t(lang, "menu.btn.language"), callback_data: "menu:language" },
+    ],
   ]);
 }
 
-export async function sendMainMenu(chatId: number) {
-  await sendMessage(chatId, WELCOME, { replyMarkup: mainMenuKeyboard() });
+export async function sendMainMenu(chatId: number, lang: Lang) {
+  await sendMessage(chatId, t(lang, "menu.welcome"), { replyMarkup: mainMenuKeyboard(lang) });
 }
 
-export async function handleStartCommand(db: SupabaseClient, chatId: number, telegramUserId: number) {
+/** Handles the `lang:xx` callback — used both for first-time selection and for changing it later via /language. */
+export async function handleLanguageCallback(db: SupabaseClient, lang: Lang, chatId: number, telegramUserId: number) {
+  await setLanguage(db, telegramUserId, lang);
+  await sendMessage(chatId, t(lang, "lang.changed"));
+  await sendMainMenu(chatId, lang);
+}
+
+export async function handleStartCommand(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
   await clearSession(db, telegramUserId);
-  await sendMainMenu(chatId);
+  await sendMainMenu(chatId, lang);
 }
 
-export async function handleHelpCommand(chatId: number) {
-  await sendMessage(
-    chatId,
-    `*Post2Shop qanday ishlaydi*
-
-1. "📢 Telegram kanalimni ulash" orqali do'kon yarating va kanalni ulang
-2. Botni kanalingizga *administrator* qilib qo'shing
-3. Shundan keyin kanalga joylagan har bir mahsulot posti avtomatik ravishda do'koningizga qo'shiladi
-4. Mahsulotni tahrirlash/yashirish uchun /products dan foydalaning
-5. Barcha do'konlaringiz ro'yxati uchun /myshops
-
-Eski postlarni import qilish uchun ularni shu botga *forward* qiling — bot tasdiqlashni so'raydi.
-
-Buyruqlar: /start /myshops /products /link /help /cancel`
-  );
+export async function handleHelpCommand(chatId: number, lang: Lang) {
+  await sendMessage(chatId, t(lang, "menu.help"));
 }
 
-export async function handleCancelCommand(db: SupabaseClient, chatId: number, telegramUserId: number) {
+export async function handleCancelCommand(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
   await clearSession(db, telegramUserId);
-  await sendMessage(chatId, "Bekor qilindi.");
-  await sendMainMenu(chatId);
+  await sendMessage(chatId, t(lang, "menu.cancelled"));
+  await sendMainMenu(chatId, lang);
 }
 
-export async function handleCreateWebsiteCallback(chatId: number) {
+export async function handleCreateWebsiteCallback(chatId: number, lang: Lang) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-  await sendMessage(chatId, "Do'koningizni yarating va sozlang — nomi, slug, kategoriya va vizual tema.", {
-    replyMarkup: inlineKeyboard([[{ text: "🌐 Website Builder'ni ochish", url: `${appUrl}/onboarding/create` }]]),
+  await sendMessage(chatId, t(lang, "menu.createWebsite.text"), {
+    replyMarkup: inlineKeyboard([[{ text: t(lang, "menu.createWebsite.btn"), url: `${appUrl}/onboarding/create` }]]),
   });
 }

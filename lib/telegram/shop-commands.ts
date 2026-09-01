@@ -1,10 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { inlineKeyboard, sendMessage } from "./api";
 import { publicShopUrl } from "@/lib/constants";
+import { t, type Lang } from "./i18n";
 
 const APP_URL = () => process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
-export async function handleMyShopsCommand(db: SupabaseClient, chatId: number, telegramUserId: number) {
+export async function handleMyShopsCommand(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
   const { data: shops } = await db
     .from("shops")
     .select("id, name, slug")
@@ -12,7 +13,7 @@ export async function handleMyShopsCommand(db: SupabaseClient, chatId: number, t
     .order("created_at", { ascending: false });
 
   if (!shops || shops.length === 0) {
-    await sendMessage(chatId, "Sizda hali Telegram orqali ulangan do'kon yo'q. /start bosing.");
+    await sendMessage(chatId, t(lang, "shops.none"));
     return;
   }
 
@@ -22,19 +23,19 @@ export async function handleMyShopsCommand(db: SupabaseClient, chatId: number, t
       .select("id", { count: "exact", head: true })
       .eq("shop_id", shop.id);
 
-    await sendMessage(chatId, `🛍 *${shop.name}*\n${count ?? 0} ta mahsulot`, {
+    await sendMessage(chatId, `🛍 *${shop.name}*\n${t(lang, "shops.productCount", count ?? 0)}`, {
       replyMarkup: inlineKeyboard([
         [
-          { text: "🌐 Do'konni ochish", url: publicShopUrl(shop.slug) },
-          { text: "📦 Mahsulotlar", callback_data: `shop:products:${shop.id}` },
+          { text: t(lang, "shops.openShopBtn"), url: publicShopUrl(shop.slug) },
+          { text: t(lang, "shops.productsBtn"), callback_data: `shop:products:${shop.id}` },
         ],
-        [{ text: "⚙️ Sozlamalar (dashboard)", url: `${APP_URL()}/dashboard/settings` }],
+        [{ text: t(lang, "shops.settingsBtn"), url: `${APP_URL()}/dashboard/settings` }],
       ]),
     });
   }
 }
 
-export async function handleShopProductsCallback(db: SupabaseClient, shopId: string, chatId: number) {
+export async function handleShopProductsCallback(db: SupabaseClient, shopId: string, chatId: number, lang: Lang) {
   const { data: products } = await db
     .from("products")
     .select("id, name, price, currency, status, slug")
@@ -45,21 +46,21 @@ export async function handleShopProductsCallback(db: SupabaseClient, shopId: str
   const { data: shop } = await db.from("shops").select("slug").eq("id", shopId).maybeSingle();
 
   if (!products || products.length === 0) {
-    await sendMessage(chatId, "Bu do'konda hali mahsulot yo'q.");
+    await sendMessage(chatId, t(lang, "shops.noProducts"));
     return;
   }
 
-  await sendMessage(chatId, `Oxirgi ${products.length} ta mahsulot:`);
+  await sendMessage(chatId, t(lang, "shops.recentProducts", products.length));
 
   for (const p of products) {
-    const priceLine = p.price ? `${p.price.toLocaleString()} ${p.currency}` : "narx yo'q";
+    const priceLine = p.price ? `${p.price.toLocaleString()} ${p.currency}` : t(lang, "productCard.noPrice");
     await sendMessage(chatId, `*${p.name}*\n${priceLine} · ${p.status}`, {
       replyMarkup: inlineKeyboard([
         [
-          { text: "🌐 Ko'rish", url: `${publicShopUrl(shop?.slug ?? "")}/${p.slug}` },
-          { text: "✏️ Tahrirlash", callback_data: `product:editmenu:${p.id}` },
+          { text: t(lang, "productCard.viewBtn"), url: `${publicShopUrl(shop?.slug ?? "")}/${p.slug}` },
+          { text: t(lang, "productCard.editBtn"), callback_data: `product:editmenu:${p.id}` },
           {
-            text: p.status === "published" ? "🙈 Yashirish" : "👁 Ko'rsatish",
+            text: p.status === "published" ? t(lang, "productCard.hideBtn") : t(lang, "productCard.showBtn"),
             callback_data: `product:${p.status === "published" ? "hide" : "show"}:${p.id}`,
           },
         ],
@@ -68,20 +69,20 @@ export async function handleShopProductsCallback(db: SupabaseClient, shopId: str
   }
 }
 
-export async function handleProductsCommand(db: SupabaseClient, chatId: number, telegramUserId: number) {
+export async function handleProductsCommand(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
   const { data: shops } = await db.from("shops").select("id, name").eq("telegram_owner_id", telegramUserId);
 
   if (!shops || shops.length === 0) {
-    await sendMessage(chatId, "Sizda hali do'kon yo'q. /start bosing.");
+    await sendMessage(chatId, t(lang, "shops.none"));
     return;
   }
 
   if (shops.length === 1) {
-    await handleShopProductsCallback(db, shops[0].id, chatId);
+    await handleShopProductsCallback(db, shops[0].id, chatId, lang);
     return;
   }
 
-  await sendMessage(chatId, "Qaysi do'kon?", {
+  await sendMessage(chatId, t(lang, "shops.whichShop"), {
     replyMarkup: inlineKeyboard(shops.map((s) => [{ text: s.name, callback_data: `shop:products:${s.id}` }])),
   });
 }

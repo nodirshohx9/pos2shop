@@ -1,0 +1,385 @@
+/**
+ * Minimal i18n layer for the bot. Every user-facing bot string lives here,
+ * keyed by a short id, with uz/ru/en variants. Entries that need
+ * interpolation are plain functions; the rest are plain strings.
+ *
+ * Usage: `t(lang, "menu.welcome")` or `t(lang, "shop.productCount", count)`.
+ */
+
+export type Lang = "uz" | "ru" | "en";
+
+export const LANGUAGES: { id: Lang; label: string }[] = [
+  { id: "uz", label: "🇺🇿 O'zbekcha" },
+  { id: "ru", label: "🇷🇺 Русский" },
+  { id: "en", label: "🇬🇧 English" },
+];
+
+export function languageLabel(lang: Lang): string {
+  return LANGUAGES.find((l) => l.id === lang)?.label ?? lang;
+}
+
+type Entry = string | ((...args: never[]) => string);
+type Dict = Record<Lang, Entry>;
+
+const MESSAGES = {
+  // --- language selection ---
+  "lang.prompt": {
+    uz: "Tilni tanlang:",
+    ru: "Выберите язык:",
+    en: "Choose your language:",
+  },
+  "lang.changed": {
+    uz: "Til o'zgartirildi.",
+    ru: "Язык изменён.",
+    en: "Language updated.",
+  },
+
+  // --- main menu (menu.ts) ---
+  "menu.welcome": {
+    uz: "👋 *Post2Shop*ga xush kelibsiz!\n\nTelegram kanalingizdagi postlarni avtomatik onlayn do'konga aylantiring.\n\nNima qilmoqchisiz?",
+    ru: "👋 Добро пожаловать в *Post2Shop*!\n\nПревратите посты вашего Telegram-канала в автоматически обновляемый интернет-магазин.\n\nЧто хотите сделать?",
+    en: "👋 Welcome to *Post2Shop*!\n\nTurn your Telegram channel posts into an automatically updated online store.\n\nWhat do you want to do?",
+  },
+  "menu.btn.createWebsite": {
+    uz: "🛍 Do'kon (veb-sayt) yaratish",
+    ru: "🛍 Создать магазин (сайт)",
+    en: "🛍 Create a website",
+  },
+  "menu.btn.connectChannel": {
+    uz: "📢 Telegram kanalimni ulash",
+    ru: "📢 Подключить мой канал",
+    en: "📢 Connect my Telegram channel",
+  },
+  "menu.btn.myShops": {
+    uz: "⚙️ Do'konlarim",
+    ru: "⚙️ Мои магазины",
+    en: "⚙️ My shops",
+  },
+  "menu.btn.help": {
+    uz: "❓ Yordam",
+    ru: "❓ Помощь",
+    en: "❓ Help",
+  },
+  "menu.btn.language": {
+    uz: "🌐 Til",
+    ru: "🌐 Язык",
+    en: "🌐 Language",
+  },
+  "menu.help": {
+    uz: "*Post2Shop qanday ishlaydi*\n\n1. \"📢 Telegram kanalimni ulash\" orqali do'kon yarating va kanalni ulang\n2. Botni kanalingizga *administrator* qilib qo'shing\n3. Shundan keyin kanalga joylagan har bir mahsulot posti avtomatik ravishda do'koningizga qo'shiladi\n4. Mahsulotni tahrirlash/yashirish uchun /products dan foydalaning\n5. Barcha do'konlaringiz ro'yxati uchun /myshops\n\nEski postlarni import qilish uchun ularni shu botga *forward* qiling — bot tasdiqlashni so'raydi.\n\nBuyruqlar: /start /myshops /products /link /language /help /cancel",
+    ru: "*Как работает Post2Shop*\n\n1. Через \"📢 Подключить мой канал\" создайте магазин и подключите канал\n2. Добавьте бота в канал как *администратора*\n3. После этого каждый пост с товаром автоматически добавляется в ваш магазин\n4. Используйте /products, чтобы редактировать/скрывать товары\n5. /myshops — список всех ваших магазинов\n\nЧтобы импортировать старые посты, перешлите их этому боту — он спросит подтверждение.\n\nКоманды: /start /myshops /products /link /language /help /cancel",
+    en: "*How Post2Shop works*\n\n1. Use \"📢 Connect my Telegram channel\" to create a shop and connect a channel\n2. Add the bot to your channel as *administrator*\n3. From then on, every product post is automatically added to your shop\n4. Use /products to edit/hide products\n5. /myshops lists all your shops\n\nTo import old posts, forward them to this bot — it will ask for confirmation.\n\nCommands: /start /myshops /products /link /language /help /cancel",
+  },
+  "menu.cancelled": {
+    uz: "Bekor qilindi.",
+    ru: "Отменено.",
+    en: "Cancelled.",
+  },
+  "menu.createWebsite.text": {
+    uz: "Do'koningizni yarating va sozlang — nomi, slug, kategoriya va vizual tema.",
+    ru: "Создайте и настройте свой магазин — название, адрес (slug), категория и оформление.",
+    en: "Create and customize your online shop — name, slug, category, and visual theme.",
+  },
+  "menu.createWebsite.btn": {
+    uz: "🌐 Website Builder'ni ochish",
+    ru: "🌐 Открыть конструктор сайта",
+    en: "🌐 Open Website Builder",
+  },
+  "menu.idleHint": {
+    uz: "Menyuni ko'rish uchun /start yozing.",
+    ru: "Отправьте /start, чтобы открыть меню.",
+    en: "Send /start to open the menu.",
+  },
+
+  // --- channel connect (channel-connect.ts) ---
+  "connect.askName": {
+    uz: "Kanalingizni ulaymiz! Avval do'kon nomini kiriting (masalan: *Nike House*).",
+    ru: "Подключим ваш канал! Сначала введите название магазина (например: *Nike House*).",
+    en: "Let's connect your channel! First, enter your shop name (e.g. *Nike House*).",
+  },
+  "connect.nameTooShort": {
+    uz: "Kamida 2 belgidan iborat nom kiriting.",
+    ru: "Введите название минимум из 2 символов.",
+    en: "Please enter a name of at least 2 characters.",
+  },
+  "connect.askSlug": {
+    uz: (suggestion: string) =>
+      `Do'kon manzili (slug): \`${suggestion}\`\n\nShu manzil bilan roziligingiz bo'lsa "${suggestion}" deb yozing, aks holda boshqa variant kiriting (faqat lotin harf/raqam/tire).`,
+    ru: (suggestion: string) =>
+      `Адрес магазина (slug): \`${suggestion}\`\n\nЕсли согласны, напишите "${suggestion}", либо введите другой вариант (только латинские буквы, цифры, тире).`,
+    en: (suggestion: string) =>
+      `Shop address (slug): \`${suggestion}\`\n\nIf that works for you, type "${suggestion}", or enter a different one (letters, numbers, and hyphens only).`,
+  },
+  "connect.slugTaken": {
+    uz: (slug: string) => `"${slug}" band. Boshqa variant kiriting.`,
+    ru: (slug: string) => `"${slug}" уже занят. Введите другой вариант.`,
+    en: (slug: string) => `"${slug}" is taken. Enter a different one.`,
+  },
+  "connect.askForward": {
+    uz: (bot: string) =>
+      `Ajoyib! Endi kanalni ulaymiz:\n\n1. @${bot} ni kanalingizga *administrator* qilib qo'shing.\n2. Kanaldan istalgan xabarni shu botga *forward* qiling (bu orqali botga qaysi kanal ekanligini bildirasiz).\n\nBotni admin qilib qo'shgach, kanaldagi istalgan postni forward qiling.`,
+    ru: (bot: string) =>
+      `Отлично! Теперь подключим канал:\n\n1. Добавьте @${bot} в ваш канал как *администратора*.\n2. Перешлите этому боту любое сообщение из канала (так бот узнает, какой это канал).\n\nПосле добавления бота админом, перешлите любой пост из канала.`,
+    en: (bot: string) =>
+      `Great! Now let's connect the channel:\n\n1. Add @${bot} to your channel as *administrator*.\n2. Forward any message from the channel to this bot (that's how it identifies the channel).\n\nOnce the bot is an admin, forward any post from the channel.`,
+  },
+  "connect.notAdmin": {
+    uz: (bot: string, channel: string) =>
+      `⚠️ @${bot} hali "${channel}" kanalida administrator emas. Botni admin qilib qo'shing, so'ng kanaldan xabarni yana forward qiling.`,
+    ru: (bot: string, channel: string) =>
+      `⚠️ @${bot} ещё не администратор канала "${channel}". Добавьте бота админом и перешлите сообщение снова.`,
+    en: (bot: string, channel: string) =>
+      `⚠️ @${bot} isn't an administrator of "${channel}" yet. Add the bot as admin, then forward a message again.`,
+  },
+  "connect.error": {
+    uz: (msg: string) => `Xatolik: ${msg}. Qaytadan /start bosing.`,
+    ru: (msg: string) => `Ошибка: ${msg}. Отправьте /start ещё раз.`,
+    en: (msg: string) => `Error: ${msg}. Send /start again.`,
+  },
+  "connect.success": {
+    uz: (url: string) =>
+      `✅ Kanal ulandi!\n\nEndi kanalingizga oddiy tarzda mahsulot post qiling — men avtomatik ravishda ularni onlayn do'koningizga qo'shaman.\n\nDo'kon: ${url}`,
+    ru: (url: string) =>
+      `✅ Канал подключён!\n\nТеперь просто публикуйте товары в канал как обычно — я автоматически добавлю их в ваш магазин.\n\nМагазин: ${url}`,
+    en: (url: string) =>
+      `✅ Channel connected!\n\nFrom now on, just post products to your Telegram channel normally. I will automatically add them to your online store.\n\nYour store: ${url}`,
+  },
+  "connect.openStoreBtn": {
+    uz: "🌐 Do'konni ochish",
+    ru: "🌐 Открыть магазин",
+    en: "🌐 Open Store",
+  },
+  "connect.notConnected": {
+    uz: "Bu kanal hali hech qanday do'konga ulanmagan. Avval /start → \"📢 Telegram kanalimni ulash\" orqali ulang.",
+    ru: "Этот канал ещё не подключён ни к одному магазину. Сначала подключите его через /start → \"📢 Подключить мой канал\".",
+    en: "This channel isn't connected to any shop yet. First connect it via /start → \"📢 Connect my Telegram channel\".",
+  },
+  "connect.importPrompt": {
+    uz: (shop: string) => `Bu mahsulotni *${shop}* do'koniga import qilaymi?`,
+    ru: (shop: string) => `Импортировать этот товар в магазин *${shop}*?`,
+    en: (shop: string) => `Import this product into *${shop}*?`,
+  },
+  "connect.importBtn": {
+    uz: "✅ Import",
+    ru: "✅ Импортировать",
+    en: "✅ Import",
+  },
+  "connect.cancelBtn": {
+    uz: "❌ Bekor qilish",
+    ru: "❌ Отмена",
+    en: "❌ Cancel",
+  },
+  "connect.importExpired": {
+    uz: "Bu so'rov muddati tugagan.",
+    ru: "Срок этого запроса истёк.",
+    en: "This request has expired.",
+  },
+  "connect.importFailed": {
+    uz: (reason: string) => `⚠️ Import qilib bo'lmadi: ${reason}`,
+    ru: (reason: string) => `⚠️ Не удалось импортировать: ${reason}`,
+    en: (reason: string) => `⚠️ Couldn't import: ${reason}`,
+  },
+  "connect.imported": {
+    uz: "✅ Mahsulot import qilindi.",
+    ru: "✅ Товар импортирован.",
+    en: "✅ Product imported.",
+  },
+
+  // --- shop commands (shop-commands.ts) ---
+  "shops.none": {
+    uz: "Sizda hali Telegram orqali ulangan do'kon yo'q. /start bosing.",
+    ru: "У вас пока нет магазина, подключённого через Telegram. Отправьте /start.",
+    en: "You don't have a shop connected via Telegram yet. Send /start.",
+  },
+  "shops.productCount": {
+    uz: (n: number) => `${n} ta mahsulot`,
+    ru: (n: number) => `Товаров: ${n}`,
+    en: (n: number) => `${n} product${n === 1 ? "" : "s"}`,
+  },
+  "shops.openShopBtn": {
+    uz: "🌐 Do'konni ochish",
+    ru: "🌐 Открыть магазин",
+    en: "🌐 Open Shop",
+  },
+  "shops.productsBtn": {
+    uz: "📦 Mahsulotlar",
+    ru: "📦 Товары",
+    en: "📦 Products",
+  },
+  "shops.settingsBtn": {
+    uz: "⚙️ Sozlamalar (dashboard)",
+    ru: "⚙️ Настройки (dashboard)",
+    en: "⚙️ Settings (dashboard)",
+  },
+  "shops.noProducts": {
+    uz: "Bu do'konda hali mahsulot yo'q.",
+    ru: "В этом магазине пока нет товаров.",
+    en: "This shop has no products yet.",
+  },
+  "shops.recentProducts": {
+    uz: (n: number) => `Oxirgi ${n} ta mahsulot:`,
+    ru: (n: number) => `Последние ${n} товаров:`,
+    en: (n: number) => `Last ${n} products:`,
+  },
+  "shops.whichShop": {
+    uz: "Qaysi do'kon?",
+    ru: "Какой магазин?",
+    en: "Which shop?",
+  },
+
+  // --- product commands (product-commands.ts) ---
+  "product.notFound": {
+    uz: "Bu mahsulot topilmadi yoki sizga tegishli emas.",
+    ru: "Товар не найден или вам не принадлежит.",
+    en: "That product wasn't found or doesn't belong to you.",
+  },
+  "product.editMenuTitle": {
+    uz: (name: string) => `*${name}* — nimani tahrirlaymiz?`,
+    ru: (name: string) => `*${name}* — что изменить?`,
+    en: (name: string) => `*${name}* — what would you like to edit?`,
+  },
+  "product.field.name": { uz: "Nomi", ru: "Название", en: "Name" },
+  "product.field.price": { uz: "Narxi", ru: "Цена", en: "Price" },
+  "product.field.description": { uz: "Tavsif", ru: "Описание", en: "Description" },
+  "product.field.availability": { uz: "Mavjudligi", ru: "Наличие", en: "Availability" },
+  "product.chooseAvailability": {
+    uz: "Mahsulot holatini tanlang:",
+    ru: "Выберите статус наличия:",
+    en: "Choose the stock status:",
+  },
+  "product.inStockBtn": { uz: "✅ Mavjud", ru: "✅ В наличии", en: "✅ In stock" },
+  "product.outOfStockBtn": { uz: "🚫 Tugagan", ru: "🚫 Нет в наличии", en: "🚫 Out of stock" },
+  "product.promptName": {
+    uz: "Yangi nomini yozing:",
+    ru: "Напишите новое название:",
+    en: "Type the new name:",
+  },
+  "product.promptPrice": {
+    uz: "Yangi narxini yozing (faqat raqam, masalan: 850000):",
+    ru: "Напишите новую цену (только число, например: 850000):",
+    en: "Type the new price (numbers only, e.g. 850000):",
+  },
+  "product.promptDescription": {
+    uz: "Yangi tavsifni yozing:",
+    ru: "Напишите новое описание:",
+    en: "Type the new description:",
+  },
+  "product.invalidPrice": {
+    uz: "Iltimos, faqat raqam kiriting (masalan: 750000).",
+    ru: "Пожалуйста, введите только число (например: 750000).",
+    en: "Please enter numbers only (e.g. 750000).",
+  },
+  "product.markedInStock": {
+    uz: "✅ Mavjud deb belgilandi.",
+    ru: "✅ Отмечено как «в наличии».",
+    en: "✅ Marked as in stock.",
+  },
+  "product.markedOutOfStock": {
+    uz: "🚫 Tugagan deb belgilandi.",
+    ru: "🚫 Отмечено как «нет в наличии».",
+    en: "🚫 Marked as out of stock.",
+  },
+  "product.hidden": {
+    uz: "🙈 Mahsulot yashirildi.",
+    ru: "🙈 Товар скрыт.",
+    en: "🙈 Product hidden.",
+  },
+  "product.shown": {
+    uz: "👁 Mahsulot ko'rsatildi.",
+    ru: "👁 Товар снова виден.",
+    en: "👁 Product shown.",
+  },
+  "product.priceSavedThenAskName": {
+    uz: "✅ Narx saqlandi.",
+    ru: "✅ Цена сохранена.",
+    en: "✅ Price saved.",
+  },
+  "product.updated": {
+    uz: "✅ Yangilandi.",
+    ru: "✅ Обновлено.",
+    en: "✅ Updated.",
+  },
+
+  // --- shared product card (product-format.ts) ---
+  "productCard.noPrice": {
+    uz: "narx ko'rsatilmagan",
+    ru: "цена не указана",
+    en: "price not set",
+  },
+  "productCard.viewBtn": { uz: "🌐 Ko'rish", ru: "🌐 Смотреть", en: "🌐 View" },
+  "productCard.editBtn": { uz: "✏️ Tahrirlash", ru: "✏️ Изменить", en: "✏️ Edit" },
+  "productCard.hideBtn": { uz: "🙈 Yashirish", ru: "🙈 Скрыть", en: "🙈 Hide" },
+  "productCard.showBtn": { uz: "👁 Ko'rsatish", ru: "👁 Показать", en: "👁 Show" },
+  "productCard.notFound": {
+    uz: "Mahsulot topilmadi.",
+    ru: "Товар не найден.",
+    en: "Product not found.",
+  },
+  "productCard.missingPrice": {
+    uz: "⚠️ Bitta narsa yetishmayapti.\n\nNarxi qancha? (faqat raqam, masalan: 750000)",
+    ru: "⚠️ Не хватает одной детали.\n\nКакая цена? (только число, например: 750000)",
+    en: "⚠️ I need one more detail.\n\nWhat's the price? (numbers only, e.g. 750000)",
+  },
+  "productCard.missingName": {
+    uz: "⚠️ Bitta narsa yetishmayapti.\n\nMahsulot nomi qanday?",
+    ru: "⚠️ Не хватает одной детали.\n\nКак называется товар?",
+    en: "⚠️ I need one more detail.\n\nWhat's the product name?",
+  },
+
+  // --- channel post ingestion (channel-posts.ts) ---
+  "channelPost.added": {
+    uz: "✅ Mahsulot qo'shildi",
+    ru: "✅ Товар добавлен",
+    en: "✅ Product added",
+  },
+  "channelPost.couldNotUnderstand": {
+    uz: (reason: string) =>
+      `⚠️ Ushbu postni tushuna olmadim.\n\n${reason}\n\nMahsulot nomi va narxini aniqroq yozib, qaytadan urinib ko'ring, yoki /products orqali qo'lda tahrirlang.`,
+    ru: (reason: string) =>
+      `⚠️ Не удалось разобрать этот пост.\n\n${reason}\n\nПопробуйте указать название и цену яснее, либо отредактируйте вручную через /products.`,
+    en: (reason: string) =>
+      `⚠️ I couldn't understand this post.\n\n${reason}\n\nTry writing the name and price more clearly, or edit it manually via /products.`,
+  },
+  "channelPost.edited": {
+    uz: "♻️ Mahsulot yangilandi (kanal postidan).",
+    ru: "♻️ Товар обновлён (из отредактированного поста).",
+    en: "♻️ Product updated (from the edited channel post).",
+  },
+  "channelPost.connectCodeSuccess": {
+    uz: (channel: string, shop: string) =>
+      `✅ Kanal ulandi: *${channel}*\n\n"${shop}" do'koningiz endi shu kanaldagi postlarni avtomatik kuzatadi.`,
+    ru: (channel: string, shop: string) =>
+      `✅ Канал подключён: *${channel}*\n\nВаш магазин "${shop}" теперь автоматически отслеживает посты в этом канале.`,
+    en: (channel: string, shop: string) =>
+      `✅ Channel connected: *${channel}*\n\nYour shop "${shop}" now automatically tracks posts in this channel.`,
+  },
+
+  // --- account link (account-link.ts) ---
+  "link.noShop": {
+    uz: "Sizda hali Telegram orqali ulangan do'kon yo'q. /start bosing.",
+    ru: "У вас пока нет магазина, подключённого через Telegram. Отправьте /start.",
+    en: "You don't have a shop connected via Telegram yet. Send /start.",
+  },
+  "link.code": {
+    uz: (code: string, url: string) =>
+      `🔑 Dashboard uchun bir martalik kod: \`${code}\`\n\n${url}/onboarding/link saytiga o'ting, saytga kiring (ro'yxatdan o'ting) va shu kodni kiriting. Kod 15 daqiqa amal qiladi.\n\nEslatma: dashboard ixtiyoriy — kundalik ishlar (mahsulot qo'shish/tahrirlash) uchun shart emas.`,
+    ru: (code: string, url: string) =>
+      `🔑 Одноразовый код для панели управления: \`${code}\`\n\nПерейдите на ${url}/onboarding/link, войдите (или зарегистрируйтесь) и введите этот код. Код действует 15 минут.\n\nПримечание: панель управления не обязательна для повседневных задач (добавление/редактирование товаров).`,
+    en: (code: string, url: string) =>
+      `🔑 One-time dashboard code: \`${code}\`\n\nGo to ${url}/onboarding/link, log in (or sign up), and enter this code. It's valid for 15 minutes.\n\nNote: the dashboard is optional — not required for everyday tasks (adding/editing products).`,
+  },
+} as const satisfies Record<string, Dict>;
+
+type MessageKey = keyof typeof MESSAGES;
+
+export function t<K extends MessageKey>(
+  lang: Lang,
+  key: K,
+  ...args: (typeof MESSAGES)[K][Lang] extends (...a: infer A) => string ? A : []
+): string {
+  const entry = MESSAGES[key][lang] ?? MESSAGES[key].uz;
+  if (typeof entry === "function") {
+    return (entry as (...a: unknown[]) => string)(...args);
+  }
+  return entry as string;
+}

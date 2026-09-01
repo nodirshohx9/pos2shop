@@ -1,8 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getFileUrl, sendMessage } from "./api";
-import { setSession } from "./session";
+import { getLanguage, setSession } from "./session";
 import { ingestTelegramPost } from "@/lib/products/ingest";
 import { productAddedMessage, missingFieldQuestion } from "./product-format";
+import { t, type Lang } from "./i18n";
 import type { TgMessage } from "./types";
 import type { Plan } from "@/types";
 
@@ -59,9 +60,10 @@ async function tryHandleConnectCommand(db: SupabaseClient, message: TgMessage): 
 
   const { data: shop } = await db.from("shops").select("telegram_owner_id, name").eq("id", codeRow.shop_id).maybeSingle();
   if (shop?.telegram_owner_id) {
+    const lang = (await getLanguage(db, shop.telegram_owner_id)) ?? "uz";
     await sendMessage(
       shop.telegram_owner_id,
-      `✅ Kanal ulandi: *${message.chat.title ?? message.chat.username ?? message.chat.id}*\n\n"${shop.name}" do'koningiz endi shu kanaldagi postlarni avtomatik kuzatadi.`
+      t(lang, "channelPost.connectCodeSuccess", message.chat.title ?? message.chat.username ?? String(message.chat.id), shop.name)
     );
   }
 
@@ -78,11 +80,12 @@ async function resolveImageUrls(message: TgMessage): Promise<string[]> {
   }
 }
 
-async function notifyOwner(db: SupabaseClient, shopId: string, text: string, keyboard?: ReturnType<typeof import("./api").inlineKeyboard>) {
+/** Resolves the shop's Telegram owner + their chosen bot language in one place. */
+async function getOwner(db: SupabaseClient, shopId: string): Promise<{ ownerId: number; lang: Lang } | null> {
   const { data: shop } = await db.from("shops").select("telegram_owner_id").eq("id", shopId).maybeSingle();
   if (!shop?.telegram_owner_id) return null;
-  await sendMessage(shop.telegram_owner_id, text, keyboard ? { replyMarkup: keyboard } : undefined);
-  return shop.telegram_owner_id as number;
+  const lang = (await getLanguage(db, shop.telegram_owner_id)) ?? "uz";
+  return { ownerId: shop.telegram_owner_id as number, lang };
 }
 
 /**
@@ -97,11 +100,13 @@ async function notifyProductResult(db: SupabaseClient, shopId: string, productId
   if (!product) return;
   const shopSlug = (product.shops as unknown as { slug: string } | null)?.slug;
 
-  const { text, keyboard } = productAddedMessage(product, shopSlug);
-  const warningLine = warnings.length ? `\n\n⚠️ ${warnings.join("\n")}` : "";
-  const ownerId = await notifyOwner(db, shopId, `✅ Mahsulot qo'shildi\n\n${text}${warningLine}`, keyboard);
+  const owner = await getOwner(db, shopId);
+  if (!owner) return;
+  const { ownerId, lang } = owner;
 
-  if (!ownerId) return;
+  const { text, keyboard } = productAddedMessage(product, shopSlug, lang);
+  const warningLine = warnings.length ? `\n\n⚠️ ${warnings.join("\n")}` : "";
+  await sendMessage(ownerId, `${t(lang, "channelPost.added")}\n\n${text}${warningLine}`, { replyMarkup: keyboard });
 
   // Ask about one missing critical detail at a time. Price takes priority
   // (matches the seller's usual next question to themselves); if a name
@@ -109,10 +114,10 @@ async function notifyProductResult(db: SupabaseClient, shopId: string, productId
   // (see handleProductFieldReply in product-commands.ts).
   if (product.price === null) {
     await setSession(db, ownerId, { state: "awaiting_product_field", data: { productId, field: "price" } });
-    await sendMessage(ownerId, missingFieldQuestion("price"));
+    await sendMessage(ownerId, missingFieldQuestion("price", lang));
   } else if (product.name === "Untitled product") {
     await setSession(db, ownerId, { state: "awaiting_product_field", data: { productId, field: "name" } });
-    await sendMessage(ownerId, missingFieldQuestion("name"));
+    await sendMessage(ownerId, missingFieldQuestion("name", lang));
   }
 }
 
@@ -197,11 +202,10 @@ export async function handleChannelPost(db: SupabaseClient, message: TgMessage) 
   if (result.ok && result.productId) {
     await notifyProductResult(db, channel.shop_id, result.productId, result.warnings);
   } else {
-    await notifyOwner(
-      db,
-      channel.shop_id,
-      `⚠️ Ushbu postni tushuna olmadim.\n\n${result.reason ?? ""}\n\nMahsulot nomi va narxini aniqroq yozib, qaytadan urinib ko'ring, yoki /products orqali qo'lda tahrirlang.`
-    );
+    const owner = await getOwner(db, channel.shop_id);
+    if (owner) {
+      await sendMessage(owner.ownerId, t(owner.lang, "channelPost.couldNotUnderstand", result.reason ?? ""));
+    }
   }
 }
 
@@ -237,6 +241,7 @@ export async function handleEditedChannelPost(db: SupabaseClient, message: TgMes
   });
 
   if (result.ok && result.isUpdate) {
-    await notifyOwner(db, channel.shop_id, "♻️ Mahsulot yangilandi (kanal postidan).");
+    const owner = await getOwner(db, channel.shop_id);
+    if (owner) await sendMessage(owner.ownerId, t(owner.lang, "channelPost.edited"));
   }
 }

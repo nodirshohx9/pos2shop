@@ -5,42 +5,27 @@ import { toSlug } from "@/lib/slug";
 import { publicShopUrl } from "@/lib/constants";
 import { ingestTelegramPost } from "@/lib/products/ingest";
 import { productAddedMessage } from "./product-format";
+import { t, type Lang } from "./i18n";
 import type { TgMessage } from "./types";
 import type { Plan } from "@/types";
 
 const BOT_USERNAME = () => process.env.TELEGRAM_BOT_USERNAME || "Post2ShopBot";
 
-export async function startChannelConnectFlow(db: SupabaseClient, chatId: number, telegramUserId: number) {
+export async function startChannelConnectFlow(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
   await setSession(db, telegramUserId, { state: "awaiting_channel_shop_name", data: {} });
-  await sendMessage(
-    chatId,
-    "Kanalingizni ulaymiz! Avval do'kon nomini kiriting (masalan: *Nike House*)."
-  );
+  await sendMessage(chatId, t(lang, "connect.askName"));
 }
 
-async function askSlug(chatId: number, suggestion: string) {
-  await sendMessage(
-    chatId,
-    `Do'kon manzili (slug): \`${suggestion}\`
-
-Shu manzil bilan roziligingiz bo'lsa "${suggestion}" deb yozing, aks holda boshqa variant kiriting (faqat lotin harf/raqam/tire).`
-  );
+async function askSlug(chatId: number, suggestion: string, lang: Lang) {
+  await sendMessage(chatId, t(lang, "connect.askSlug", suggestion));
 }
 
-async function askForward(chatId: number) {
-  await sendMessage(
-    chatId,
-    `Ajoyib! Endi kanalni ulaymiz:
-
-1. @${BOT_USERNAME()} ni kanalingizga *administrator* qilib qo'shing.
-2. Kanaldan istalgan xabarni shu botga *forward* qiling (bu orqali botga qaysi kanal ekanligini bildirasiz).
-
-Botni admin qilib qo'shgach, kanaldagi istalgan postni forward qiling.`
-  );
+async function askForward(chatId: number, lang: Lang) {
+  await sendMessage(chatId, t(lang, "connect.askForward", BOT_USERNAME()));
 }
 
 /** Handles the seller's text reply while in the "connect channel" flow. */
-export async function handleChannelFlowText(db: SupabaseClient, message: TgMessage): Promise<boolean> {
+export async function handleChannelFlowText(db: SupabaseClient, message: TgMessage, lang: Lang): Promise<boolean> {
   const telegramUserId = message.from?.id;
   const chatId = message.chat.id;
   if (!telegramUserId || !message.text) return false;
@@ -50,7 +35,7 @@ export async function handleChannelFlowText(db: SupabaseClient, message: TgMessa
 
   if (session.state === "awaiting_channel_shop_name") {
     if (text.length < 2) {
-      await sendMessage(chatId, "Kamida 2 belgidan iborat nom kiriting.");
+      await sendMessage(chatId, t(lang, "connect.nameTooShort"));
       return true;
     }
     const suggestion = toSlug(text);
@@ -58,7 +43,7 @@ export async function handleChannelFlowText(db: SupabaseClient, message: TgMessa
       state: "awaiting_channel_shop_slug",
       data: { name: text, slug: suggestion },
     });
-    await askSlug(chatId, suggestion);
+    await askSlug(chatId, suggestion, lang);
     return true;
   }
 
@@ -66,14 +51,14 @@ export async function handleChannelFlowText(db: SupabaseClient, message: TgMessa
     const candidate = toSlug(text);
     const { data: existing } = await db.from("shops").select("id").eq("slug", candidate).maybeSingle();
     if (existing) {
-      await sendMessage(chatId, `"${candidate}" band. Boshqa variant kiriting.`);
+      await sendMessage(chatId, t(lang, "connect.slugTaken", candidate));
       return true;
     }
     await setSession(db, telegramUserId, {
       state: "awaiting_channel_forward",
       data: { ...session.data, slug: candidate },
     });
-    await askForward(chatId);
+    await askForward(chatId, lang);
     return true;
   }
 
@@ -85,16 +70,13 @@ export async function handleChannelFlowText(db: SupabaseClient, message: TgMessa
  * channel-connect flow: verify the bot is admin there, then create the shop
  * + telegram_channels row.
  */
-async function completeChannelConnect(db: SupabaseClient, message: TgMessage, telegramUserId: number, chatId: number) {
+async function completeChannelConnect(db: SupabaseClient, message: TgMessage, telegramUserId: number, chatId: number, lang: Lang) {
   const session = await getSession(db, telegramUserId);
   const channel = message.forward_from_chat!;
 
   const isAdmin = await isBotAdminOfChat(channel.id);
   if (!isAdmin) {
-    await sendMessage(
-      chatId,
-      `⚠️ @${BOT_USERNAME()} hali "${channel.title ?? channel.username}" kanalida administrator emas. Botni admin qilib qo'shing, so'ng kanaldan xabarni yana forward qiling.`
-    );
+    await sendMessage(chatId, t(lang, "connect.notAdmin", BOT_USERNAME(), channel.title ?? channel.username ?? String(channel.id)));
     return;
   }
 
@@ -114,7 +96,7 @@ async function completeChannelConnect(db: SupabaseClient, message: TgMessage, te
     .single();
 
   if (error || !shop) {
-    await sendMessage(chatId, `Xatolik: ${error?.message ?? "noma'lum xato"}. Qaytadan /start bosing.`);
+    await sendMessage(chatId, t(lang, "connect.error", error?.message ?? "unknown error"));
     await clearSession(db, telegramUserId);
     return;
   }
@@ -132,15 +114,9 @@ async function completeChannelConnect(db: SupabaseClient, message: TgMessage, te
 
   await clearSession(db, telegramUserId);
 
-  await sendMessage(
-    chatId,
-    `✅ Kanal ulandi!
-
-Endi kanalingizga oddiy tarzda mahsulot post qiling — men avtomatik ravishda ularni onlayn do'koningizga qo'shaman.
-
-Do'kon: ${publicShopUrl(shop.slug)}`,
-    { replyMarkup: inlineKeyboard([[{ text: "🌐 Do'konni ochish", url: publicShopUrl(shop.slug) }]]) }
-  );
+  await sendMessage(chatId, t(lang, "connect.success", publicShopUrl(shop.slug)), {
+    replyMarkup: inlineKeyboard([[{ text: t(lang, "connect.openStoreBtn"), url: publicShopUrl(shop.slug) }]]),
+  });
 }
 
 async function resolveImageUrls(message: TgMessage): Promise<string[]> {
@@ -154,7 +130,15 @@ async function resolveImageUrls(message: TgMessage): Promise<string[]> {
 }
 
 /** A forwarded channel post from an ALREADY connected channel: offer to import it as a product. */
-async function offerOldPostImport(db: SupabaseClient, message: TgMessage, chatId: number, telegramUserId: number, shopId: string, shopName: string) {
+async function offerOldPostImport(
+  db: SupabaseClient,
+  message: TgMessage,
+  chatId: number,
+  telegramUserId: number,
+  shopId: string,
+  shopName: string,
+  lang: Lang
+) {
   const caption = message.caption || message.text || "";
   const imageUrls = await resolveImageUrls(message);
 
@@ -172,11 +156,11 @@ async function offerOldPostImport(db: SupabaseClient, message: TgMessage, chatId
     },
   });
 
-  await sendMessage(chatId, `Bu mahsulotni *${shopName}* do'koniga import qilaymi?`, {
+  await sendMessage(chatId, t(lang, "connect.importPrompt", shopName), {
     replyMarkup: inlineKeyboard([
       [
-        { text: "✅ Import", callback_data: "import:confirm" },
-        { text: "❌ Bekor qilish", callback_data: "import:cancel" },
+        { text: t(lang, "connect.importBtn"), callback_data: "import:confirm" },
+        { text: t(lang, "connect.cancelBtn"), callback_data: "import:cancel" },
       ],
     ]),
   });
@@ -188,7 +172,7 @@ async function offerOldPostImport(db: SupabaseClient, message: TgMessage, chatId
  *  2. Forwarding an old post from an already-connected channel (import offer).
  *  3. Forwarding from an unconnected channel outside the connect flow (explain).
  */
-export async function handleForwardedPrivateMessage(db: SupabaseClient, message: TgMessage): Promise<boolean> {
+export async function handleForwardedPrivateMessage(db: SupabaseClient, message: TgMessage, lang: Lang): Promise<boolean> {
   const telegramUserId = message.from?.id;
   const chatId = message.chat.id;
   if (!telegramUserId || !message.forward_from_chat || message.forward_from_chat.type !== "channel") return false;
@@ -196,7 +180,7 @@ export async function handleForwardedPrivateMessage(db: SupabaseClient, message:
   const session = await getSession(db, telegramUserId);
 
   if (session.state === "awaiting_channel_forward") {
-    await completeChannelConnect(db, message, telegramUserId, chatId);
+    await completeChannelConnect(db, message, telegramUserId, chatId, lang);
     return true;
   }
 
@@ -209,31 +193,28 @@ export async function handleForwardedPrivateMessage(db: SupabaseClient, message:
 
   if (channel && message.forward_from_message_id) {
     const shopName = (channel.shops as unknown as { name: string } | null)?.name ?? "your shop";
-    await offerOldPostImport(db, message, chatId, telegramUserId, channel.shop_id, shopName);
+    await offerOldPostImport(db, message, chatId, telegramUserId, channel.shop_id, shopName, lang);
     return true;
   }
 
-  await sendMessage(
-    chatId,
-    "Bu kanal hali hech qanday do'konga ulanmagan. Avval /start → \"📢 Telegram kanalimni ulash\" orqali ulang."
-  );
+  await sendMessage(chatId, t(lang, "connect.notConnected"));
   return true;
 }
 
 /** Handles the `import:confirm` / `import:cancel` callback buttons. */
-export async function handleImportCallback(db: SupabaseClient, data: string, chatId: number, telegramUserId: number) {
+export async function handleImportCallback(db: SupabaseClient, data: string, chatId: number, telegramUserId: number, lang: Lang) {
   const session = await getSession(db, telegramUserId);
   const pending = session.data.pendingImport;
 
   if (!pending) {
-    await sendMessage(chatId, "Bu so'rov muddati tugagan.");
+    await sendMessage(chatId, t(lang, "connect.importExpired"));
     return;
   }
 
   await clearSession(db, telegramUserId);
 
   if (data === "import:cancel") {
-    await sendMessage(chatId, "Bekor qilindi.");
+    await sendMessage(chatId, t(lang, "menu.cancelled"));
     return;
   }
 
@@ -259,12 +240,11 @@ export async function handleImportCallback(db: SupabaseClient, data: string, cha
   });
 
   if (!result.ok || !result.productId) {
-    await sendMessage(chatId, `⚠️ Import qilib bo'lmadi: ${result.reason ?? "noma'lum xato"}`);
+    await sendMessage(chatId, t(lang, "connect.importFailed", result.reason ?? "unknown error"));
     return;
   }
 
   const { data: product } = await db.from("products").select("*").eq("id", result.productId).single();
-  await sendMessage(chatId, `✅ Mahsulot import qilindi.\n\n${productAddedMessage(product, shopRow?.slug).text}`, {
-    replyMarkup: productAddedMessage(product, shopRow?.slug).keyboard,
-  });
+  const card = productAddedMessage(product, shopRow?.slug, lang);
+  await sendMessage(chatId, `${t(lang, "connect.imported")}\n\n${card.text}`, { replyMarkup: card.keyboard });
 }

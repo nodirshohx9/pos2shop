@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { inlineKeyboard, sendMessage } from "./api";
 import { getSession, setSession, clearSession } from "./session";
 import { productAddedMessage, missingFieldQuestion } from "./product-format";
+import { t, type Lang } from "./i18n";
 import type { TgMessage } from "./types";
 
 async function loadOwnedProduct(db: SupabaseClient, productId: string, telegramUserId: number) {
@@ -17,22 +18,22 @@ async function loadOwnedProduct(db: SupabaseClient, productId: string, telegramU
   return { product, shopSlug: shop.slug };
 }
 
-export async function handleProductEditMenu(db: SupabaseClient, productId: string, chatId: number, telegramUserId: number) {
+export async function handleProductEditMenu(db: SupabaseClient, productId: string, chatId: number, telegramUserId: number, lang: Lang) {
   const owned = await loadOwnedProduct(db, productId, telegramUserId);
   if (!owned) {
-    await sendMessage(chatId, "Bu mahsulot topilmadi yoki sizga tegishli emas.");
+    await sendMessage(chatId, t(lang, "product.notFound"));
     return;
   }
 
-  await sendMessage(chatId, `*${owned.product.name}* — nimani tahrirlaymiz?`, {
+  await sendMessage(chatId, t(lang, "product.editMenuTitle", owned.product.name), {
     replyMarkup: inlineKeyboard([
       [
-        { text: "Nomi", callback_data: `editfield:name:${productId}` },
-        { text: "Narxi", callback_data: `editfield:price:${productId}` },
+        { text: t(lang, "product.field.name"), callback_data: `editfield:name:${productId}` },
+        { text: t(lang, "product.field.price"), callback_data: `editfield:price:${productId}` },
       ],
       [
-        { text: "Tavsif", callback_data: `editfield:description:${productId}` },
-        { text: "Mavjudligi", callback_data: `editfield:availability:${productId}` },
+        { text: t(lang, "product.field.description"), callback_data: `editfield:description:${productId}` },
+        { text: t(lang, "product.field.availability"), callback_data: `editfield:availability:${productId}` },
       ],
     ]),
   });
@@ -43,20 +44,21 @@ export async function handleEditFieldCallback(
   field: "name" | "price" | "description" | "availability",
   productId: string,
   chatId: number,
-  telegramUserId: number
+  telegramUserId: number,
+  lang: Lang
 ) {
   const owned = await loadOwnedProduct(db, productId, telegramUserId);
   if (!owned) {
-    await sendMessage(chatId, "Bu mahsulot topilmadi yoki sizga tegishli emas.");
+    await sendMessage(chatId, t(lang, "product.notFound"));
     return;
   }
 
   if (field === "availability") {
-    await sendMessage(chatId, "Mahsulot holatini tanlang:", {
+    await sendMessage(chatId, t(lang, "product.chooseAvailability"), {
       replyMarkup: inlineKeyboard([
         [
-          { text: "✅ Mavjud", callback_data: `setavail:in_stock:${productId}` },
-          { text: "🚫 Tugagan", callback_data: `setavail:out_of_stock:${productId}` },
+          { text: t(lang, "product.inStockBtn"), callback_data: `setavail:in_stock:${productId}` },
+          { text: t(lang, "product.outOfStockBtn"), callback_data: `setavail:out_of_stock:${productId}` },
         ],
       ]),
     });
@@ -64,9 +66,9 @@ export async function handleEditFieldCallback(
   }
 
   const prompts: Record<typeof field, string> = {
-    name: "Yangi nomini yozing:",
-    price: "Yangi narxini yozing (faqat raqam, masalan: 850000):",
-    description: "Yangi tavsifni yozing:",
+    name: t(lang, "product.promptName"),
+    price: t(lang, "product.promptPrice"),
+    description: t(lang, "product.promptDescription"),
   };
 
   await setSession(db, telegramUserId, { state: "awaiting_product_field", data: { productId, field } });
@@ -78,15 +80,16 @@ export async function handleSetAvailabilityCallback(
   stockStatus: "in_stock" | "out_of_stock",
   productId: string,
   chatId: number,
-  telegramUserId: number
+  telegramUserId: number,
+  lang: Lang
 ) {
   const owned = await loadOwnedProduct(db, productId, telegramUserId);
   if (!owned) {
-    await sendMessage(chatId, "Bu mahsulot topilmadi yoki sizga tegishli emas.");
+    await sendMessage(chatId, t(lang, "product.notFound"));
     return;
   }
   await db.from("products").update({ stock_status: stockStatus }).eq("id", productId);
-  await sendMessage(chatId, stockStatus === "in_stock" ? "✅ Mavjud deb belgilandi." : "🚫 Tugagan deb belgilandi.");
+  await sendMessage(chatId, stockStatus === "in_stock" ? t(lang, "product.markedInStock") : t(lang, "product.markedOutOfStock"));
 }
 
 export async function handleProductVisibilityCallback(
@@ -94,19 +97,20 @@ export async function handleProductVisibilityCallback(
   action: "hide" | "show",
   productId: string,
   chatId: number,
-  telegramUserId: number
+  telegramUserId: number,
+  lang: Lang
 ) {
   const owned = await loadOwnedProduct(db, productId, telegramUserId);
   if (!owned) {
-    await sendMessage(chatId, "Bu mahsulot topilmadi yoki sizga tegishli emas.");
+    await sendMessage(chatId, t(lang, "product.notFound"));
     return;
   }
   await db.from("products").update({ status: action === "hide" ? "hidden" : "published" }).eq("id", productId);
-  await sendMessage(chatId, action === "hide" ? "🙈 Mahsulot yashirildi." : "👁 Mahsulot ko'rsatildi.");
+  await sendMessage(chatId, action === "hide" ? t(lang, "product.hidden") : t(lang, "product.shown"));
 }
 
 /** Handles the seller's text reply while editing a product field. */
-export async function handleProductFieldReply(db: SupabaseClient, message: TgMessage): Promise<boolean> {
+export async function handleProductFieldReply(db: SupabaseClient, message: TgMessage, lang: Lang): Promise<boolean> {
   const telegramUserId = message.from?.id;
   const chatId = message.chat.id;
   if (!telegramUserId || !message.text) return false;
@@ -118,7 +122,7 @@ export async function handleProductFieldReply(db: SupabaseClient, message: TgMes
   const owned = await loadOwnedProduct(db, productId, telegramUserId);
   if (!owned) {
     await clearSession(db, telegramUserId);
-    await sendMessage(chatId, "Bu mahsulot topilmadi yoki sizga tegishli emas.");
+    await sendMessage(chatId, t(lang, "product.notFound"));
     return true;
   }
 
@@ -128,13 +132,13 @@ export async function handleProductFieldReply(db: SupabaseClient, message: TgMes
   if (field === "price") {
     const num = Number(value.replace(/[^\d]/g, ""));
     if (!num) {
-      await sendMessage(chatId, "Iltimos, faqat raqam kiriting (masalan: 750000).");
+      await sendMessage(chatId, t(lang, "product.invalidPrice"));
       return true;
     }
     update.price = num;
   } else if (field === "name") {
     if (value.length < 2) {
-      await sendMessage(chatId, "Kamida 2 belgidan iborat nom kiriting.");
+      await sendMessage(chatId, t(lang, "connect.nameTooShort"));
       return true;
     }
     update.name = value;
@@ -150,12 +154,12 @@ export async function handleProductFieldReply(db: SupabaseClient, message: TgMes
   // (name AND price both missing), without asking two questions at once.
   if (field === "price" && updated?.name === "Untitled product") {
     await setSession(db, telegramUserId, { state: "awaiting_product_field", data: { productId, field: "name" } });
-    await sendMessage(chatId, `✅ Narx saqlandi.\n\n${missingFieldQuestion("name")}`);
+    await sendMessage(chatId, `${t(lang, "product.priceSavedThenAskName")}\n\n${missingFieldQuestion("name", lang)}`);
     return true;
   }
 
   await clearSession(db, telegramUserId);
-  const { text, keyboard } = productAddedMessage(updated, owned.shopSlug);
-  await sendMessage(chatId, `✅ Yangilandi.\n\n${text}`, { replyMarkup: keyboard });
+  const card = productAddedMessage(updated, owned.shopSlug, lang);
+  await sendMessage(chatId, `${t(lang, "product.updated")}\n\n${card.text}`, { replyMarkup: card.keyboard });
   return true;
 }

@@ -1,11 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { answerCallbackQuery, sendMessage } from "./api";
-import { getSession } from "./session";
+import { getLanguage, getSession } from "./session";
+import { t, type Lang } from "./i18n";
 import {
   handleCancelCommand,
   handleCreateWebsiteCallback,
   handleHelpCommand,
+  handleLanguageCallback,
   handleStartCommand,
+  sendLanguagePicker,
 } from "./menu";
 import { handleLinkCommand } from "./account-link";
 import {
@@ -50,29 +53,41 @@ async function handlePrivateMessage(db: SupabaseClient, update: TgUpdate) {
   const telegramUserId = message.from?.id;
   if (!telegramUserId) return;
   const chatId = message.chat.id;
+  const text = message.text?.trim() ?? "";
+
+  const storedLang = await getLanguage(db, telegramUserId);
+
+  // First-ever /start (or any message) from a seller who hasn't picked a
+  // language yet: ask first, before anything else.
+  if (!storedLang && text !== "/language") {
+    await sendLanguagePicker(chatId);
+    return;
+  }
+  const lang: Lang = storedLang ?? "uz";
+
+  if (text === "/language") return sendLanguagePicker(chatId, lang);
 
   // 1. Forwarded messages: channel verification or old-post import offer.
   if (message.forward_from_chat) {
-    if (await handleForwardedPrivateMessage(db, message)) return;
+    if (await handleForwardedPrivateMessage(db, message, lang)) return;
   }
 
   // 2. Commands.
-  const text = message.text?.trim() ?? "";
-  if (text === "/start") return handleStartCommand(db, chatId, telegramUserId);
-  if (text === "/help") return handleHelpCommand(chatId);
-  if (text === "/cancel") return handleCancelCommand(db, chatId, telegramUserId);
-  if (text === "/myshops") return handleMyShopsCommand(db, chatId, telegramUserId);
-  if (text === "/products") return handleProductsCommand(db, chatId, telegramUserId);
-  if (text === "/link") return handleLinkCommand(db, chatId, telegramUserId);
+  if (text === "/start") return handleStartCommand(db, chatId, telegramUserId, lang);
+  if (text === "/help") return handleHelpCommand(chatId, lang);
+  if (text === "/cancel") return handleCancelCommand(db, chatId, telegramUserId, lang);
+  if (text === "/myshops") return handleMyShopsCommand(db, chatId, telegramUserId, lang);
+  if (text === "/products") return handleProductsCommand(db, chatId, telegramUserId, lang);
+  if (text === "/link") return handleLinkCommand(db, chatId, telegramUserId, lang);
 
   // 3. Free text: dispatch based on the seller's current conversation state.
-  if (await handleProductFieldReply(db, message)) return;
-  if (await handleChannelFlowText(db, message)) return;
+  if (await handleProductFieldReply(db, message, lang)) return;
+  if (await handleChannelFlowText(db, message, lang)) return;
 
   // 4. Nothing matched — remind them how to get back to the menu.
   const session = await getSession(db, telegramUserId);
   if (session.state === "idle") {
-    await sendMessage(chatId, "Menyuni ko'rish uchun /start yozing.");
+    await sendMessage(chatId, t(lang, "menu.idleHint"));
   }
 }
 
@@ -82,26 +97,32 @@ async function handleCallback(db: SupabaseClient, update: TgUpdate) {
   const telegramUserId = cb.from.id;
   if (!chatId || !cb.data) return;
 
+  const storedLang = await getLanguage(db, telegramUserId);
+  const lang: Lang = storedLang ?? "uz";
+
   const [kind, action, id] = cb.data.split(":");
 
   try {
-    if (kind === "menu") {
-      if (action === "create_website") await handleCreateWebsiteCallback(chatId);
-      else if (action === "connect_channel") await startChannelConnectFlow(db, chatId, telegramUserId);
-      else if (action === "my_shops") await handleMyShopsCommand(db, chatId, telegramUserId);
-      else if (action === "help") await handleHelpCommand(chatId);
+    if (kind === "lang") {
+      await handleLanguageCallback(db, action as Lang, chatId, telegramUserId);
+    } else if (kind === "menu") {
+      if (action === "create_website") await handleCreateWebsiteCallback(chatId, lang);
+      else if (action === "connect_channel") await startChannelConnectFlow(db, chatId, telegramUserId, lang);
+      else if (action === "my_shops") await handleMyShopsCommand(db, chatId, telegramUserId, lang);
+      else if (action === "help") await handleHelpCommand(chatId, lang);
+      else if (action === "language") await sendLanguagePicker(chatId, lang);
     } else if (kind === "shop" && action === "products" && id) {
-      await handleShopProductsCallback(db, id, chatId);
+      await handleShopProductsCallback(db, id, chatId, lang);
     } else if (kind === "product" && action === "editmenu" && id) {
-      await handleProductEditMenu(db, id, chatId, telegramUserId);
+      await handleProductEditMenu(db, id, chatId, telegramUserId, lang);
     } else if (kind === "product" && (action === "hide" || action === "show") && id) {
-      await handleProductVisibilityCallback(db, action, id, chatId, telegramUserId);
+      await handleProductVisibilityCallback(db, action, id, chatId, telegramUserId, lang);
     } else if (kind === "editfield" && id) {
-      await handleEditFieldCallback(db, action as "name" | "price" | "description" | "availability", id, chatId, telegramUserId);
+      await handleEditFieldCallback(db, action as "name" | "price" | "description" | "availability", id, chatId, telegramUserId, lang);
     } else if (kind === "setavail" && id) {
-      await handleSetAvailabilityCallback(db, action as "in_stock" | "out_of_stock", id, chatId, telegramUserId);
+      await handleSetAvailabilityCallback(db, action as "in_stock" | "out_of_stock", id, chatId, telegramUserId, lang);
     } else if (kind === "import") {
-      await handleImportCallback(db, cb.data, chatId, telegramUserId);
+      await handleImportCallback(db, cb.data, chatId, telegramUserId, lang);
     }
   } finally {
     await answerCallbackQuery(cb.id);
