@@ -146,11 +146,40 @@ APP_ENCRYPTION_KEY                # required only to SAVE keys via /dashboard/se
 
 ```bash
 npm install
-cp .env.example .env.local   # fill in your Supabase values
+cp .env.example .env.local   # fill in your Supabase values, or leave the placeholders — see below
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
+
+**`npm run dev` is the only recommended way to run this locally.** It sets
+`NODE_ENV=development`, which is what lets the app run with zero Supabase
+credentials in the first place (see the placeholder-config note below).
+Don't use `npm run build && npm start` for local testing — that's
+production mode (`NODE_ENV=production`), which *requires* real Supabase
+credentials and fails fast on purpose if they're missing.
+
+> **Seeing "Supabase is not configured for production" while testing
+> locally?** That error only fires in production mode. If you only ran
+> `npm run dev`, the most common cause is a leftover `next start` (or an
+> old `npm run dev`) process still bound to the port from an earlier
+> build/test — kill it and restart. On Windows:
+> `netstat -ano | findstr :3000` to find the PID, then `taskkill /PID <pid> /F`.
+> On macOS/Linux: `lsof -i :3000` then `kill <pid>`.
+
+### Running without real Supabase credentials
+
+You do not need a Supabase project to develop the Telegram bot. If
+`NEXT_PUBLIC_SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` are missing or
+still hold the placeholder values from `.env.example`, the app
+automatically uses an in-memory development data store (see
+`lib/supabase/dev-store.ts`) for Telegram sessions, conversation drafts,
+language, connected channels, and seller preferences — `/start`, `/help`,
+"Create Product Post", `/skip`, and the rest of the conversation all work
+end-to-end. It's process-local and resets when the dev server restarts;
+configure a real Supabase project (section 5) once you need data to
+persist. This fallback is **development-only** — a production run
+(`NODE_ENV=production`) always requires real credentials.
 
 ```bash
 npm run typecheck

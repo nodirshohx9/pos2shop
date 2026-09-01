@@ -83,8 +83,15 @@ export async function POST(req: NextRequest) {
   }
 
   resetMockOutbox();
-  const db = createAdminClient();
-  await processTelegramUpdate(db, update);
+  try {
+    const db = createAdminClient();
+    await processTelegramUpdate(db, update);
+  } catch (err) {
+    // Never let a Supabase/config problem surface as an opaque 500 to the
+    // /dev/mock-bot UI — report it the same way the real webhook does.
+    console.error("Mock bot update error:", err);
+    return NextResponse.json({ ok: false, error: (err as Error).message }, { status: 500 });
+  }
 
   return NextResponse.json({ ok: true, sent: getMockOutbox() });
 }

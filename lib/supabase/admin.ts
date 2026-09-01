@@ -35,6 +35,20 @@ export function isPlaceholderSupabaseConfig(): boolean {
 }
 
 /**
+ * `next dev` (recommended for local work — see README) reliably sets
+ * NODE_ENV=development; `next build` + `next start` reliably set it to
+ * "production". Checked explicitly (both directions) rather than only
+ * inferring "not production" so the intent here is auditable: a real
+ * production run is the ONLY thing that should ever hard-fail.
+ */
+function isProductionMode(): boolean {
+  return process.env.NODE_ENV === "production";
+}
+function isDevelopmentMode(): boolean {
+  return process.env.NODE_ENV === "development";
+}
+
+/**
  * Service-role Supabase client. Bypasses Row Level Security.
  *
  * ONLY use this in trusted server-side code that never runs in the browser:
@@ -44,9 +58,17 @@ export function isPlaceholderSupabaseConfig(): boolean {
  *
  * Placeholder/missing config is detected up front, never by waiting for a
  * failed network call:
- *  - development: transparently returns the in-memory dev store (see
- *    ./dev-store.ts) so the whole bot works with zero real credentials.
- *  - production: fails immediately with a clear error instead of hanging.
+ *  - development (NODE_ENV=development, e.g. `npm run dev`): transparently
+ *    returns the in-memory dev store (see ./dev-store.ts) so the whole bot
+ *    — webhook, /start, /help, Create Product Post, /skip, session state —
+ *    works with zero real credentials.
+ *  - production (NODE_ENV=production, e.g. `npm run start` / `next start`):
+ *    fails immediately with a clear error instead of hanging or silently
+ *    using fake data.
+ *  - anything else (NODE_ENV unset/"test", e.g. a standalone tsx script):
+ *    treated as development-safe — the dev store is used, with a note in
+ *    the log, since a real production deploy always sets NODE_ENV=production
+ *    itself and never leaves it unset.
  */
 export function createAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -54,10 +76,22 @@ export function createAdminClient() {
   const configured = Boolean(url && serviceKey);
 
   if (!configured || isPlaceholderSupabaseConfig()) {
-    if (process.env.NODE_ENV === "production") {
+    if (isProductionMode()) {
       throw new Error(
         "Supabase is not configured for production (missing or placeholder NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY). " +
-          "Set real project credentials — see .env.example."
+          "Set real project credentials in your production environment — see .env.example. " +
+          "If you're actually testing locally, this means something is running in production mode: " +
+          "use `npm run dev` (not `npm run build && npm start`), and check for a leftover `next start` " +
+          "process still bound to your port from an earlier build/test (e.g. `netstat -ano | findstr :3000` " +
+          "on Windows, then stop that process) — a stray production server is a common cause of seeing this " +
+          "message while you believe you're in development."
+      );
+    }
+    if (!isDevelopmentMode()) {
+      console.warn(
+        `[supabase] NODE_ENV is "${process.env.NODE_ENV ?? "unset"}" (neither "development" nor "production") — ` +
+          "treating this as a development-safe context and using the in-memory dev store. Set NODE_ENV=production " +
+          "explicitly for a real deploy."
       );
     }
     return createDevStoreClient();
