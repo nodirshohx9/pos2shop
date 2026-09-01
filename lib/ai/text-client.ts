@@ -56,15 +56,63 @@ async function callOpenAi(apiKey: string, system: string, user: string): Promise
   return json.choices?.[0]?.message?.content ?? "";
 }
 
+export function geminiModel(): string {
+  return process.env.GEMINI_TEXT_MODEL || "gemini-3.6-flash";
+}
+
 async function callGemini(apiKey: string, system: string, user: string): Promise<string> {
-  const model = process.env.GEMINI_TEXT_MODEL || "gemini-2.0-flash";
+  const model = geminiModel();
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: user }] }],
-      generationConfig: { responseMimeType: "application/json" },
+      // thinkingBudget: 0 skips the model's extended "thinking" pass — this
+      // is structured-output generation, not a reasoning task, so we trade
+      // that off for lower latency (a "thinking" pass added ~2s in testing).
+      generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingBudget: 0 } },
+    }),
+  });
+  if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+}
+
+/**
+ * Gemini call WITH Google Search grounding, for product research. Search
+ * grounding is incompatible with Gemini's JSON response-mime-type, so this
+ * asks for plain text and the caller treats the result as a short freeform
+ * research note, not structured data. Throws on any failure (quota, tool
+ * unsupported on this key/tier, network) — callers must catch this and fall
+ * back to ungrounded research or skip research entirely; grounding is never
+ * required for the bot to work.
+ */
+export async function callGeminiWithSearch(apiKey: string, prompt: string): Promise<string> {
+  const model = geminiModel();
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      tools: [{ google_search: {} }],
+      generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
+    }),
+  });
+  if (!res.ok) throw new Error(`Gemini(search) ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+}
+
+/** Plain (non-grounded) Gemini text call — used as the research fallback. */
+export async function callGeminiPlain(apiKey: string, prompt: string): Promise<string> {
+  const model = geminiModel();
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
     }),
   });
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);

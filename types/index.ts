@@ -36,6 +36,9 @@ export interface Shop {
   order_url: string | null;
   plan: Plan;
   product_limit: number;
+  default_delivery: string | null;
+  preferred_style: TelegramPostStyle | null;
+  last_channel_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -47,6 +50,8 @@ export interface TelegramChannel {
   channel_username: string | null;
   channel_title: string | null;
   status: "active" | "disconnected";
+  bot_can_post: boolean;
+  connected_by_telegram_user_id: number | null;
   connected_at: string;
 }
 
@@ -85,6 +90,7 @@ export interface Product {
   brand_name: string | null;
   payment_info: string | null;
   cta_text: string | null;
+  researched_facts: string[];
   status: ProductStatus;
   stock_status: StockStatus;
   source: ProductSource;

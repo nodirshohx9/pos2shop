@@ -8,6 +8,7 @@ import {
   handleCancelCommand,
   handleCreateWebsiteCallback,
   handleHelpCommand,
+  handleHowItWorksCallback,
   handleLanguageCallback,
   handleStartCommand,
   sendLanguagePicker,
@@ -15,10 +16,14 @@ import {
 import { handleLinkCommand } from "./account-link";
 import {
   handleChannelFlowText,
+  handleConnectCancelCallback,
+  handleConnectInstructionsCallback,
   handleForwardedPrivateMessage,
   handleImportCallback,
+  handleRecheckCallback,
   startChannelConnectFlow,
 } from "./channel-connect";
+import { handleDisconnectChannelCallback, handleMyChannelsCommand } from "./channels-list";
 import { handleMyShopsCommand, handleShopProductsCallback } from "./shop-commands";
 import {
   handleEditFieldCallback,
@@ -29,6 +34,7 @@ import {
 } from "./product-commands";
 import { handleChannelPost, handleEditedChannelPost } from "./channel-posts";
 import {
+  handleComposerButton,
   handleComposerPhoto,
   handleComposerText,
   handleEditFieldCallback as handlePostEditFieldCallback,
@@ -213,11 +219,23 @@ async function handleCallback(db: SupabaseClient, update: TgUpdate, timer: Retur
     else if (action === "connect_channel") await startChannelConnectFlow(db, chatId, telegramUserId, lang);
     else if (action === "my_shops") await handleMyShopsCommand(db, chatId, telegramUserId, lang);
     else if (action === "my_products") await handleMyProductsCommand(db, chatId, telegramUserId, lang);
+    else if (action === "my_channels") await handleMyChannelsCommand(db, chatId, telegramUserId, lang);
+    else if (action === "how_it_works") await handleHowItWorksCallback(chatId, lang);
     else if (action === "settings") await sendMessage(chatId, `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/dashboard/settings`);
     else if (action === "help") await handleHelpCommand(chatId, lang);
     else if (action === "language") await sendLanguagePicker(chatId, lang);
+  } else if (kind === "connect" && action === "instructions") {
+    await handleConnectInstructionsCallback(chatId, lang);
+  } else if (kind === "connect" && action === "cancel") {
+    await handleConnectCancelCallback(db, chatId, telegramUserId, lang);
+  } else if (kind === "connect" && action === "recheck") {
+    await handleRecheckCallback(db, chatId, telegramUserId, lang);
+  } else if (kind === "channel" && action === "disconnect" && id) {
+    await handleDisconnectChannelCallback(db, id, chatId, telegramUserId, lang);
   } else if (kind === "composer" && action === "style" && id) {
     await handleInitialStyleCallback(db, id as TelegramPostStyle, chatId, telegramUserId, lang);
+  } else if (kind === "composer" && action) {
+    await handleComposerButton(db, action, chatId, telegramUserId, lang);
   } else if (kind === "shop" && action === "products" && id) {
     await handleShopProductsCallback(db, id, chatId, lang);
   } else if (kind === "product" && action === "editmenu" && id) {

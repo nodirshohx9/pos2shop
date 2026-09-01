@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { inlineKeyboard, sendMessage, sendPhoto } from "./api";
+import { inlineKeyboard, sendMessage } from "./api";
 import { generateAndSaveWebsiteCopy } from "@/lib/ai/website-generator";
 import { generateTelegramPost } from "./post-generation";
+import { sendPreview } from "./post-composer";
 import { publicProductUrl, TELEGRAM_POST_STYLES } from "@/lib/constants";
 import { setSession } from "./session";
 import { t, type Lang } from "./i18n";
@@ -99,20 +100,10 @@ export async function handleLibraryStyleCallback(db: SupabaseClient, productId: 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
   const post = await generateTelegramPost(db, product, style, lang, appUrl);
 
-  const buttons = inlineKeyboard([
-    [{ text: t(lang, "composer.sendToChannelBtn"), callback_data: `post:send:${post.id}` }],
-    [
-      { text: t(lang, "composer.editBtn"), callback_data: `post:editmenu:${post.id}` },
-      { text: t(lang, "composer.regenerateBtn"), callback_data: `post:regen:${post.id}` },
-    ],
-    [
-      { text: t(lang, "composer.changeStyleBtn"), callback_data: `post:restyle:${post.id}` },
-      { text: t(lang, "composer.cancelBtn"), callback_data: `post:cancel:${post.id}` },
-    ],
-  ]);
-
-  if (post.preview_image_url) await sendPhoto(chatId, post.preview_image_url, { caption: post.caption, replyMarkup: buttons });
-  else await sendMessage(chatId, post.caption, { replyMarkup: buttons });
+  // Reuse the exact same preview + button set as the main composer flow
+  // (Publish / Edit / Regenerate Text / Regenerate Preview / Change Style /
+  // Cancel) so a post generated from a saved product behaves identically.
+  await sendPreview(chatId, lang, post);
 }
 
 export async function handleAskDeleteCallback(db: SupabaseClient, productId: string, chatId: number, telegramUserId: number, lang: Lang) {

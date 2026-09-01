@@ -11,18 +11,18 @@ export async function sendLanguagePicker(chatId: number, lang: Lang = "uz") {
   await sendMessage(chatId, t(lang, "lang.prompt"), { replyMarkup: languagePickerKeyboard() });
 }
 
-// Telegram Post is the primary MVP flow — listed first. Website generation
-// is kept (per product spec: "do not remove it") but is secondary for now.
+// Exact button set/order from the product spec: Create Product Post ->
+// Connect Channel -> My Channels -> My Products -> Create Website -> How it
+// works. Website generation is kept (per spec: "do not remove it") but the
+// Telegram bot flow is the primary MVP path.
 export function mainMenuKeyboard(lang: Lang) {
   return inlineKeyboard([
     [{ text: t(lang, "menu.btn.telegramPost"), callback_data: "menu:telegram_post" }],
     [{ text: t(lang, "menu.btn.connectChannel"), callback_data: "menu:connect_channel" }],
+    [{ text: t(lang, "menu.btn.myChannels"), callback_data: "menu:my_channels" }],
     [{ text: t(lang, "menu.btn.myProducts"), callback_data: "menu:my_products" }],
     [{ text: t(lang, "menu.btn.createWebsite"), callback_data: "menu:create_website" }],
-    [
-      { text: t(lang, "menu.btn.help"), callback_data: "menu:help" },
-      { text: t(lang, "menu.btn.settings"), callback_data: "menu:settings" },
-    ],
+    [{ text: t(lang, "menu.btn.howItWorks"), callback_data: "menu:how_it_works" }],
   ]);
 }
 
@@ -44,6 +44,11 @@ export async function handleStartCommand(db: SupabaseClient, chatId: number, tel
 
 export async function handleHelpCommand(chatId: number, lang: Lang) {
   await sendMessage(chatId, t(lang, "menu.help"));
+}
+
+/** "❓ How it works" — the exact numbered instructions from the product spec (Section 13). */
+export async function handleHowItWorksCallback(chatId: number, lang: Lang) {
+  await sendMessage(chatId, t(lang, "howItWorks.text"));
 }
 
 export async function handleCancelCommand(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {

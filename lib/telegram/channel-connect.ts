@@ -1,102 +1,115 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getFileUrl, inlineKeyboard, isBotAdminOfChat, sendMessage } from "./api";
+import { checkBotChannelPermissions, getChat, getFileUrl, inlineKeyboard, sendMessage } from "./api";
 import { getSession, setSession, clearSession } from "./session";
 import { toSlug } from "@/lib/slug";
-import { publicShopUrl } from "@/lib/constants";
 import { ingestTelegramPost } from "@/lib/products/ingest";
 import { productAddedMessage } from "./product-format";
 import { t, type Lang } from "./i18n";
+import type { PendingChannel } from "./session";
 import type { TgMessage } from "./types";
 import type { Plan } from "@/types";
 
 const BOT_USERNAME = () => process.env.TELEGRAM_BOT_USERNAME || "Post2ShopBot";
 
+function instructionsKeyboard(lang: Lang) {
+  return inlineKeyboard([
+    [{ text: t(lang, "connect.showInstructionsBtn"), callback_data: "connect:instructions" }],
+    [{ text: t(lang, "connect.cancelBtn"), callback_data: "connect:cancel" }],
+  ]);
+}
+
 export async function startChannelConnectFlow(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
-  await setSession(db, telegramUserId, { state: "awaiting_channel_shop_name", data: {} });
-  await sendMessage(chatId, t(lang, "connect.askName"));
+  console.log(`[telegram] connect channel started (user=${telegramUserId})`);
+  await setSession(db, telegramUserId, { state: "awaiting_channel_identifier", data: {} });
+  await sendMessage(chatId, t(lang, "connect.instructions", BOT_USERNAME()), { replyMarkup: instructionsKeyboard(lang) });
 }
 
-async function askSlug(chatId: number, suggestion: string, lang: Lang) {
-  await sendMessage(chatId, t(lang, "connect.askSlug", suggestion));
+export async function handleConnectInstructionsCallback(chatId: number, lang: Lang) {
+  await sendMessage(chatId, t(lang, "connect.instructions", BOT_USERNAME()), { replyMarkup: instructionsKeyboard(lang) });
 }
 
-async function askForward(chatId: number, lang: Lang) {
-  await sendMessage(chatId, t(lang, "connect.askForward", BOT_USERNAME()));
+export async function handleConnectCancelCallback(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
+  await clearSession(db, telegramUserId);
+  await sendMessage(chatId, t(lang, "menu.cancelled"));
 }
 
-/** Handles the seller's text reply while in the "connect channel" flow. */
-export async function handleChannelFlowText(db: SupabaseClient, message: TgMessage, lang: Lang): Promise<boolean> {
-  const telegramUserId = message.from?.id;
-  const chatId = message.chat.id;
-  if (!telegramUserId || !message.text) return false;
+/** Finds (or auto-creates) the shop for this Telegram seller — one seller can own several channels under the same shop. */
+async function findOrCreateShop(db: SupabaseClient, telegramUserId: number, fromUsername: string | undefined, fallbackName: string) {
+  const { data: existing } = await db.from("shops").select("*").eq("telegram_owner_id", telegramUserId).maybeSingle();
+  if (existing) return existing;
 
-  const session = await getSession(db, telegramUserId);
-  const text = message.text.trim();
+  const name = fallbackName || "My Shop";
+  let slug = toSlug(name);
+  const { data: slugTaken } = await db.from("shops").select("id").eq("slug", slug).maybeSingle();
+  if (slugTaken) slug = `${slug}-${Date.now().toString(36)}`;
 
-  if (session.state === "awaiting_channel_shop_name") {
-    if (text.length < 2) {
-      await sendMessage(chatId, t(lang, "connect.nameTooShort"));
-      return true;
-    }
-    const suggestion = toSlug(text);
-    await setSession(db, telegramUserId, {
-      state: "awaiting_channel_shop_slug",
-      data: { name: text, slug: suggestion },
-    });
-    await askSlug(chatId, suggestion, lang);
-    return true;
-  }
-
-  if (session.state === "awaiting_channel_shop_slug") {
-    const candidate = toSlug(text);
-    const { data: existing } = await db.from("shops").select("id").eq("slug", candidate).maybeSingle();
-    if (existing) {
-      await sendMessage(chatId, t(lang, "connect.slugTaken", candidate));
-      return true;
-    }
-    await setSession(db, telegramUserId, {
-      state: "awaiting_channel_forward",
-      data: { ...session.data, slug: candidate },
-    });
-    await askForward(chatId, lang);
-    return true;
-  }
-
-  return false;
-}
-
-/**
- * A forwarded message from a channel arrived while the user is mid
- * channel-connect flow: verify the bot is admin there, then create the shop
- * + telegram_channels row.
- */
-async function completeChannelConnect(db: SupabaseClient, message: TgMessage, telegramUserId: number, chatId: number, lang: Lang) {
-  const session = await getSession(db, telegramUserId);
-  const channel = message.forward_from_chat!;
-
-  const isAdmin = await isBotAdminOfChat(channel.id);
-  if (!isAdmin) {
-    await sendMessage(chatId, t(lang, "connect.notAdmin", BOT_USERNAME(), channel.title ?? channel.username ?? String(channel.id)));
-    return;
-  }
-
-  const name = session.data.name || channel.title || "My Shop";
-  const slug = session.data.slug || toSlug(name);
-
-  const { data: shop, error } = await db
+  const { data: created, error } = await db
     .from("shops")
     .insert({
       name,
       slug,
       theme: "universal",
       telegram_owner_id: telegramUserId,
-      telegram_username: message.from?.username ? `@${message.from.username}` : null,
+      telegram_username: fromUsername ? `@${fromUsername}` : null,
     })
-    .select("id, slug, name")
+    .select("*")
     .single();
 
-  if (error || !shop) {
-    await sendMessage(chatId, t(lang, "connect.error", error?.message ?? "unknown error"));
+  if (error || !created) throw new Error(error?.message ?? "Failed to create shop.");
+  return created;
+}
+
+/** Verifies bot admin/post permissions for a pending channel and, if OK, saves it. Shared by the initial attempt and "🔄 Check Again". */
+async function verifyAndSaveChannel(
+  db: SupabaseClient,
+  pending: PendingChannel,
+  telegramUserId: number,
+  fromUsername: string | undefined,
+  chatId: number,
+  lang: Lang
+) {
+  console.log(`[telegram] channel detected (id=${pending.telegramChannelId}, title=${pending.title})`);
+
+  const perms = await checkBotChannelPermissions(pending.telegramChannelId);
+
+  if (!perms.exists) {
+    await sendMessage(chatId, t(lang, "connect.channelNotFound"));
+    return;
+  }
+
+  if (!perms.isAdmin || !perms.canPost) {
+    console.log("[telegram] admin permission NOT verified — asking seller to fix and check again");
+    await setSession(db, telegramUserId, { state: "awaiting_channel_identifier", data: { pendingChannel: pending } });
+    await sendMessage(chatId, t(lang, "connect.notAdminDetailed", BOT_USERNAME()), {
+      replyMarkup: inlineKeyboard([[{ text: t(lang, "connect.checkAgainBtn"), callback_data: "connect:recheck" }]]),
+    });
+    return;
+  }
+
+  console.log("[telegram] admin permission verified");
+
+  // Prevent hijacking a channel someone else already connected.
+  const { data: existingChannel } = await db
+    .from("telegram_channels")
+    .select("id, shop_id, shops(telegram_owner_id)")
+    .eq("telegram_channel_id", pending.telegramChannelId)
+    .eq("status", "active")
+    .maybeSingle();
+
+  if (existingChannel) {
+    const owner = (existingChannel.shops as unknown as { telegram_owner_id: number | null } | null)?.telegram_owner_id;
+    if (owner && owner !== telegramUserId) {
+      await sendMessage(chatId, t(lang, "connect.alreadyConnectedElsewhere"));
+      await clearSession(db, telegramUserId);
+      return;
+    }
+  }
+
+  let shop;
+  try {
+    shop = await findOrCreateShop(db, telegramUserId, fromUsername, pending.title);
+  } catch (err) {
+    await sendMessage(chatId, t(lang, "connect.error", (err as Error).message));
     await clearSession(db, telegramUserId);
     return;
   }
@@ -104,19 +117,57 @@ async function completeChannelConnect(db: SupabaseClient, message: TgMessage, te
   await db.from("telegram_channels").upsert(
     {
       shop_id: shop.id,
-      telegram_channel_id: channel.id,
-      channel_username: channel.username ?? null,
-      channel_title: channel.title ?? null,
+      telegram_channel_id: pending.telegramChannelId,
+      channel_username: pending.username,
+      channel_title: pending.title,
       status: "active",
+      bot_can_post: true,
+      connected_by_telegram_user_id: telegramUserId,
     },
     { onConflict: "telegram_channel_id" }
   );
-
   await clearSession(db, telegramUserId);
 
-  await sendMessage(chatId, t(lang, "connect.success", publicShopUrl(shop.slug)), {
-    replyMarkup: inlineKeyboard([[{ text: t(lang, "connect.openStoreBtn"), url: publicShopUrl(shop.slug) }]]),
+  const usernameLine = pending.username ? `@${pending.username}` : "—";
+  await sendMessage(chatId, t(lang, "connect.success", pending.title, usernameLine), {
+    replyMarkup: inlineKeyboard([
+      [{ text: t(lang, "connect.createPostBtn"), callback_data: "menu:telegram_post" }],
+      [{ text: t(lang, "connect.connectAnotherBtn"), callback_data: "menu:connect_channel" }],
+    ]),
   });
+}
+
+export async function handleRecheckCallback(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
+  const session = await getSession(db, telegramUserId);
+  const pending = session.data.pendingChannel;
+  if (!pending) {
+    await sendMessage(chatId, t(lang, "connect.channelNotFound"));
+    return;
+  }
+  await verifyAndSaveChannel(db, pending, telegramUserId, undefined, chatId, lang);
+}
+
+/** METHOD B: seller sends "@channelusername" while in the connect flow. */
+export async function handleChannelFlowText(db: SupabaseClient, message: TgMessage, lang: Lang): Promise<boolean> {
+  const telegramUserId = message.from?.id;
+  const chatId = message.chat.id;
+  if (!telegramUserId || !message.text) return false;
+
+  const session = await getSession(db, telegramUserId);
+  if (session.state !== "awaiting_channel_identifier") return false;
+
+  const text = message.text.trim();
+  if (!/^@[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(text)) return false; // not a username — let other handlers try
+
+  const chat = await getChat(text);
+  if (!chat || chat.type !== "channel") {
+    await sendMessage(chatId, t(lang, "connect.channelNotFound"));
+    return true;
+  }
+
+  const pending: PendingChannel = { telegramChannelId: chat.id, title: chat.title || text, username: chat.username ?? text.slice(1) };
+  await verifyAndSaveChannel(db, pending, telegramUserId, message.from?.username, chatId, lang);
+  return true;
 }
 
 async function resolveImageUrls(message: TgMessage): Promise<string[]> {
@@ -167,8 +218,9 @@ async function offerOldPostImport(
 }
 
 /**
- * Entry point for any forwarded private message. Covers three cases:
- *  1. Mid channel-connect flow, forwarding to verify the target channel.
+ * METHOD A + old-post import: entry point for any forwarded private
+ * message. Covers three cases:
+ *  1. Mid channel-connect flow, forwarding to identify the target channel.
  *  2. Forwarding an old post from an already-connected channel (import offer).
  *  3. Forwarding from an unconnected channel outside the connect flow (explain).
  */
@@ -178,16 +230,22 @@ export async function handleForwardedPrivateMessage(db: SupabaseClient, message:
   if (!telegramUserId || !message.forward_from_chat || message.forward_from_chat.type !== "channel") return false;
 
   const session = await getSession(db, telegramUserId);
+  const forwardChat = message.forward_from_chat;
 
-  if (session.state === "awaiting_channel_forward") {
-    await completeChannelConnect(db, message, telegramUserId, chatId, lang);
+  if (session.state === "awaiting_channel_identifier") {
+    const pending: PendingChannel = {
+      telegramChannelId: forwardChat.id,
+      title: forwardChat.title || forwardChat.username || String(forwardChat.id),
+      username: forwardChat.username ?? null,
+    };
+    await verifyAndSaveChannel(db, pending, telegramUserId, message.from?.username, chatId, lang);
     return true;
   }
 
   const { data: channel } = await db
     .from("telegram_channels")
     .select("shop_id, shops(name)")
-    .eq("telegram_channel_id", message.forward_from_chat.id)
+    .eq("telegram_channel_id", forwardChat.id)
     .eq("status", "active")
     .maybeSingle();
 

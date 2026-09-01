@@ -21,6 +21,38 @@ export function languageLabel(lang: Lang): string {
 type Entry = string | ((...args: never[]) => string);
 type Dict = Record<Lang, Entry>;
 
+/**
+ * Maps the classified publish-error codes from
+ * lib/telegram/post-generation.ts (BOT_NOT_ADMIN / NO_POST_PERMISSION /
+ * CHANNEL_NOT_FOUND / UNKNOWN) to a clear, seller-facing sentence. Never
+ * shows a raw Telegram API error.
+ */
+function translatePublishError(code: string, lang: Lang): string {
+  const table: Record<string, Record<Lang, string>> = {
+    BOT_NOT_ADMIN: {
+      uz: "Post2Shop bu kanalda administrator emas.",
+      ru: "Post2Shop не является администратором этого канала.",
+      en: "Post2Shop is not an administrator of this channel.",
+    },
+    NO_POST_PERMISSION: {
+      uz: "Iltimos, Post2Shop uchun xabar joylash ruxsatini yoqing.",
+      ru: "Пожалуйста, включите для Post2Shop разрешение публиковать сообщения.",
+      en: "Please enable permission for Post2Shop to post messages.",
+    },
+    CHANNEL_NOT_FOUND: {
+      uz: "Bu kanalni topa olmadim.",
+      ru: "Не удалось найти этот канал.",
+      en: "I couldn't find this channel.",
+    },
+    UNKNOWN: {
+      uz: "Noma'lum xatolik yuz berdi. Birozdan so'ng qayta urinib ko'ring.",
+      ru: "Произошла неизвестная ошибка. Попробуйте немного позже.",
+      en: "An unknown error occurred. Please try again shortly.",
+    },
+  };
+  return (table[code] ?? table.UNKNOWN)[lang];
+}
+
 const MESSAGES = {
   // --- language selection ---
   "lang.prompt": {
@@ -46,14 +78,24 @@ const MESSAGES = {
     en: "🌐 Create Website",
   },
   "menu.btn.telegramPost": {
-    uz: "📢 Telegram post yaratish",
-    ru: "📢 Создать пост в Telegram",
-    en: "📢 Create Telegram Post",
+    uz: "📢 Mahsulot posti yaratish",
+    ru: "📢 Создать пост о товаре",
+    en: "📢 Create Product Post",
   },
   "menu.btn.connectChannel": {
     uz: "🔗 Kanal ulash",
     ru: "🔗 Подключить канал",
     en: "🔗 Connect Channel",
+  },
+  "menu.btn.myChannels": {
+    uz: "📺 Kanallarim",
+    ru: "📺 Мои каналы",
+    en: "📺 My Channels",
+  },
+  "menu.btn.howItWorks": {
+    uz: "❓ Qanday ishlaydi",
+    ru: "❓ Как это работает",
+    en: "❓ How it works",
   },
   "menu.btn.myShops": {
     uz: "⚙️ Do'konlarim",
@@ -107,67 +149,79 @@ const MESSAGES = {
   },
 
   // --- channel connect (channel-connect.ts) ---
-  "connect.askName": {
-    uz: "Kanalingizni ulaymiz! Avval do'kon nomini kiriting (masalan: *Nike House*).",
-    ru: "Подключим ваш канал! Сначала введите название магазина (например: *Nike House*).",
-    en: "Let's connect your channel! First, enter your shop name (e.g. *Nike House*).",
-  },
   "connect.nameTooShort": {
     uz: "Kamida 2 belgidan iborat nom kiriting.",
     ru: "Введите название минимум из 2 символов.",
     en: "Please enter a name of at least 2 characters.",
   },
-  "connect.askSlug": {
-    uz: (suggestion: string) =>
-      `Do'kon manzili (slug): \`${suggestion}\`\n\nShu manzil bilan roziligingiz bo'lsa "${suggestion}" deb yozing, aks holda boshqa variant kiriting (faqat lotin harf/raqam/tire).`,
-    ru: (suggestion: string) =>
-      `Адрес магазина (slug): \`${suggestion}\`\n\nЕсли согласны, напишите "${suggestion}", либо введите другой вариант (только латинские буквы, цифры, тире).`,
-    en: (suggestion: string) =>
-      `Shop address (slug): \`${suggestion}\`\n\nIf that works for you, type "${suggestion}", or enter a different one (letters, numbers, and hyphens only).`,
+  "connect.cancelBtn": {
+    uz: "❌ Bekor qilish",
+    ru: "❌ Отмена",
+    en: "❌ Cancel",
   },
-  "connect.slugTaken": {
-    uz: (slug: string) => `"${slug}" band. Boshqa variant kiriting.`,
-    ru: (slug: string) => `"${slug}" уже занят. Введите другой вариант.`,
-    en: (slug: string) => `"${slug}" is taken. Enter a different one.`,
-  },
-  "connect.askForward": {
+  "connect.instructions": {
     uz: (bot: string) =>
-      `Ajoyib! Endi kanalni ulaymiz:\n\n1. @${bot} ni kanalingizga *administrator* qilib qo'shing.\n2. Kanaldan istalgan xabarni shu botga *forward* qiling (bu orqali botga qaysi kanal ekanligini bildirasiz).\n\nBotni admin qilib qo'shgach, kanaldagi istalgan postni forward qiling.`,
+      `1. Telegram kanalingizni oching\n2. @${bot} ni *administrator* qilib qo'shing\n3. Unga xabar joylash (post messages) ruxsatini bering\n4. Shu yerga qayting\n5. Kanaldan istalgan yaqinda joylangan xabarni menga *forward* qiling\n\nAgar kanalingiz ochiq (public) bo'lsa, uning @username'ini ham yuborishingiz mumkin.`,
     ru: (bot: string) =>
-      `Отлично! Теперь подключим канал:\n\n1. Добавьте @${bot} в ваш канал как *администратора*.\n2. Перешлите этому боту любое сообщение из канала (так бот узнает, какой это канал).\n\nПосле добавления бота админом, перешлите любой пост из канала.`,
+      `1. Откройте ваш Telegram-канал\n2. Добавьте @${bot} как *администратора*\n3. Дайте ему разрешение публиковать сообщения\n4. Вернитесь сюда\n5. Перешлите мне любое недавнее сообщение из этого канала\n\nЕсли ваш канал публичный, можно также отправить его @username.`,
     en: (bot: string) =>
-      `Great! Now let's connect the channel:\n\n1. Add @${bot} to your channel as *administrator*.\n2. Forward any message from the channel to this bot (that's how it identifies the channel).\n\nOnce the bot is an admin, forward any post from the channel.`,
+      `1. Open your Telegram channel\n2. Add @${bot} as an *administrator*\n3. Give it permission to post messages\n4. Return here\n5. Forward any recent message from that channel to me\n\nIf your channel is public, you may also send its @username.`,
   },
-  "connect.notAdmin": {
-    uz: (bot: string, channel: string) =>
-      `⚠️ @${bot} hali "${channel}" kanalida administrator emas. Botni admin qilib qo'shing, so'ng kanaldan xabarni yana forward qiling.`,
-    ru: (bot: string, channel: string) =>
-      `⚠️ @${bot} ещё не администратор канала "${channel}". Добавьте бота админом и перешлите сообщение снова.`,
-    en: (bot: string, channel: string) =>
-      `⚠️ @${bot} isn't an administrator of "${channel}" yet. Add the bot as admin, then forward a message again.`,
+  "connect.showInstructionsBtn": {
+    uz: "📖 Ko'rsatmalarni qayta ko'rish",
+    ru: "📖 Показать инструкцию снова",
+    en: "📖 Show Instructions Again",
+  },
+  "connect.checkAgainBtn": {
+    uz: "🔄 Qayta tekshirish",
+    ru: "🔄 Проверить снова",
+    en: "🔄 Check Again",
+  },
+  "connect.createPostBtn": {
+    uz: "📢 Post yaratish",
+    ru: "📢 Создать пост",
+    en: "📢 Create Post",
+  },
+  "connect.connectAnotherBtn": {
+    uz: "➕ Yana kanal ulash",
+    ru: "➕ Подключить ещё канал",
+    en: "➕ Connect Another Channel",
+  },
+  "connect.channelNotFound": {
+    uz: "⚠️ Bu kanalni topa olmadim. Iltimos, kanal @username'ini tekshiring yoki xabarni qaytadan forward qiling.",
+    ru: "⚠️ Не удалось найти этот канал. Проверьте @username канала или перешлите сообщение ещё раз.",
+    en: "⚠️ I couldn't find this channel. Please check the @username or forward a message again.",
+  },
+  "connect.notAdminDetailed": {
+    uz: (bot: string) =>
+      `⚠️ Kanalni ko'ryapman, lekin hali u yerga post qila olmayman.\n\nIltimos, @${bot} ni *administrator* qiling va unga xabar joylash ruxsatini bering.`,
+    ru: (bot: string) =>
+      `⚠️ Я вижу канал, но пока не могу туда публиковать.\n\nПожалуйста, добавьте @${bot} как *администратора* и разрешите ему публиковать сообщения.`,
+    en: (bot: string) =>
+      `⚠️ I can see the channel, but I cannot publish there yet.\n\nPlease add @${bot} as an administrator and allow it to post messages.`,
+  },
+  "connect.alreadyConnectedElsewhere": {
+    uz: "⚠️ Bu kanal allaqachon boshqa do'konga ulangan.",
+    ru: "⚠️ Этот канал уже подключён к другому магазину.",
+    en: "⚠️ This channel is already connected to a different store.",
   },
   "connect.error": {
-    uz: (msg: string) => `Xatolik: ${msg}. Qaytadan /start bosing.`,
-    ru: (msg: string) => `Ошибка: ${msg}. Отправьте /start ещё раз.`,
-    en: (msg: string) => `Error: ${msg}. Send /start again.`,
+    uz: (msg: string) => `Xatolik: ${msg}. Qaytadan urinib ko'ring.`,
+    ru: (msg: string) => `Ошибка: ${msg}. Попробуйте ещё раз.`,
+    en: (msg: string) => `Error: ${msg}. Please try again.`,
   },
   "connect.success": {
-    uz: (url: string) =>
-      `✅ Kanal ulandi!\n\nEndi kanalingizga oddiy tarzda mahsulot post qiling — men avtomatik ravishda ularni onlayn do'koningizga qo'shaman.\n\nDo'kon: ${url}`,
-    ru: (url: string) =>
-      `✅ Канал подключён!\n\nТеперь просто публикуйте товары в канал как обычно — я автоматически добавлю их в ваш магазин.\n\nМагазин: ${url}`,
-    en: (url: string) =>
-      `✅ Channel connected!\n\nFrom now on, just post products to your Telegram channel normally. I will automatically add them to your online store.\n\nYour store: ${url}`,
-  },
-  "connect.openStoreBtn": {
-    uz: "🌐 Do'konni ochish",
-    ru: "🌐 Открыть магазин",
-    en: "🌐 Open Store",
+    uz: (title: string, username: string) =>
+      `✅ Kanal ulandi!\n\nKanal:\n*${title}*\n${username}\n\nEndi men tayyorlagan postlarni to'g'ridan-to'g'ri shu kanalga joylay olaman.`,
+    ru: (title: string, username: string) =>
+      `✅ Канал подключён!\n\nКанал:\n*${title}*\n${username}\n\nТеперь я могу публиковать сгенерированные посты прямо в этот канал.`,
+    en: (title: string, username: string) =>
+      `✅ Channel connected!\n\nChannel:\n*${title}*\n${username}\n\nFrom now on I can publish generated posts directly to this channel.`,
   },
   "connect.notConnected": {
-    uz: "Bu kanal hali hech qanday do'konga ulanmagan. Avval /start → \"📢 Telegram kanalimni ulash\" orqali ulang.",
-    ru: "Этот канал ещё не подключён ни к одному магазину. Сначала подключите его через /start → \"📢 Подключить мой канал\".",
-    en: "This channel isn't connected to any shop yet. First connect it via /start → \"📢 Connect my Telegram channel\".",
+    uz: "Bu kanal hali hech qanday do'konga ulanmagan. Avval \"🔗 Kanal ulash\" orqali ulang.",
+    ru: "Этот канал ещё не подключён ни к одному магазину. Сначала подключите его через \"🔗 Подключить канал\".",
+    en: "This channel isn't connected to any shop yet. First connect it via \"🔗 Connect Channel\".",
   },
   "connect.importPrompt": {
     uz: (shop: string) => `Bu mahsulotni *${shop}* do'koniga import qilaymi?`,
@@ -178,11 +232,6 @@ const MESSAGES = {
     uz: "✅ Import",
     ru: "✅ Импортировать",
     en: "✅ Import",
-  },
-  "connect.cancelBtn": {
-    uz: "❌ Bekor qilish",
-    ru: "❌ Отмена",
-    en: "❌ Cancel",
   },
   "connect.importExpired": {
     uz: "Bu so'rov muddati tugagan.",
@@ -242,6 +291,40 @@ const MESSAGES = {
     en: "Which shop?",
   },
 
+  // --- My Channels (channels-list.ts) ---
+  "channels.title": {
+    uz: "📺 Kanallarim",
+    ru: "📺 Мои каналы",
+    en: "📺 My Channels",
+  },
+  "channels.none": {
+    uz: "Siz hali kanal ulamagansiz.",
+    ru: "Вы ещё не подключили ни одного канала.",
+    en: "You haven't connected a channel yet.",
+  },
+  "channels.disconnectBtn": {
+    uz: "🗑 Uzish",
+    ru: "🗑 Отключить",
+    en: "🗑 Disconnect",
+  },
+  "channels.disconnected": {
+    uz: "Kanal uzildi.",
+    ru: "Канал отключён.",
+    en: "Channel disconnected.",
+  },
+  "channels.cannotPostWarning": {
+    uz: " ⚠️ post qila olmayman",
+    ru: " ⚠️ не могу публиковать",
+    en: " ⚠️ can't post",
+  },
+
+  // --- How it works ---
+  "howItWorks.text": {
+    uz: "*Post yaratish:*\n1. Mahsulot rasmini yuboring\n2. Nomini kiriting\n3. Rang/o'lchamni qo'shing (kerak bo'lsa)\n4. O'zingizning narxingizni kiriting\n5. Yetkazib berishni tanlang\n6. Buyurtma uchun kontaktni qo'shing\n7. Uslubni tanlang\n8. Ko'rib chiqing\n9. Joylang\n\n*Kanal ulash:*\n1. Post2ShopBotni kanalga qo'shing\n2. Uni administrator qiling\n3. Xabar joylash ruxsatini bering\n4. Kanaldan bir xabarni botga forward qiling\n5. Tayyor!",
+    ru: "*Создание поста:*\n1. Отправьте фото товара\n2. Введите название\n3. Добавьте цвет/размер (если нужно)\n4. Введите свою цену\n5. Выберите доставку\n6. Добавьте контакт для заказа\n7. Выберите стиль\n8. Просмотрите\n9. Опубликуйте\n\n*Подключение канала:*\n1. Добавьте Post2ShopBot в канал\n2. Сделайте его администратором\n3. Разрешите публикацию сообщений\n4. Перешлите боту одно сообщение из канала\n5. Готово!",
+    en: "*How to create a post:*\n1. Send product photo\n2. Enter product name\n3. Add color / size if applicable\n4. Enter your own selling price\n5. Select delivery\n6. Add order contact\n7. Choose style\n8. Preview\n9. Publish\n\n*How to connect a channel:*\n1. Add Post2ShopBot to your channel\n2. Make it administrator\n3. Allow posting messages\n4. Forward a channel message to the bot\n5. Done!",
+  },
+
   // --- product commands (product-commands.ts) ---
   "product.notFound": {
     uz: "Bu mahsulot topilmadi yoki sizga tegishli emas.",
@@ -259,6 +342,9 @@ const MESSAGES = {
   "product.field.availability": { uz: "Mavjudligi", ru: "Наличие", en: "Availability" },
   "product.field.delivery": { uz: "Yetkazib berish", ru: "Доставка", en: "Delivery" },
   "product.field.contact": { uz: "Kontakt", ru: "Контакт", en: "Contact" },
+  "product.field.color": { uz: "Rang", ru: "Цвет", en: "Color" },
+  "product.field.sizes": { uz: "O'lchamlar", ru: "Размеры", en: "Sizes" },
+  "product.field.caption": { uz: "Matn", ru: "Текст", en: "Caption" },
   "product.chooseAvailability": {
     uz: "Mahsulot holatini tanlang:",
     ru: "Выберите статус наличия:",
@@ -407,60 +493,104 @@ const MESSAGES = {
     ru: "1/6. Отправьте фото товара.\n\n(Чтобы продолжить без фото, напишите /skip.)",
     en: "1/6. Send the product image.\n\n(Type /skip to continue without one.)",
   },
+  "composer.intro": {
+    uz: "Mahsulot ma'lumotlarini yuboring.\n\n*Talab qilinadi:*\n📸 Mahsulot rasmi\n📝 Mahsulot nomi\n💰 Narxi\n\n*Ixtiyoriy, lekin tavsiya etiladi:*\n🎨 Rang\n📏 O'lcham/variant\n🚚 Yetkazib berish\n📩 Admin kontakti\n\nImkon bo'lsa mahsulotni tadqiq qilib, tavsifni yaxshilayman, preview rasm tayyorlayman va premium Telegram post shakllantiraman.",
+    ru: "Отправьте информацию о товаре.\n\n*Обязательно:*\n📸 Фото товара\n📝 Название товара\n💰 Цена\n\n*Необязательно, но рекомендуется:*\n🎨 Цвет\n📏 Размер/вариант\n🚚 Доставка\n📩 Контакт админа\n\nПри возможности я изучу товар, улучшу описание, подготовлю превью-изображение и соберу премиальный пост.",
+    en: "Send me your product information.\n\n*Required:*\n📸 Product photo\n📝 Product name\n💰 Price\n\n*Optional but recommended:*\n🎨 Color\n📏 Size / variants\n🚚 Delivery\n📩 Contact admin\n\nI will research the product when possible, create a better description, design a preview image, and prepare a premium Telegram post.",
+  },
   "composer.askName": {
-    uz: "2/6. Mahsulot nomi?",
-    ru: "2/6. Название товара?",
-    en: "2/6. Product name?",
+    uz: "📝 Mahsulot nomi?\n\nMasalan: Nike Air Max 270",
+    ru: "📝 Название товара?\n\nНапример: Nike Air Max 270",
+    en: "📝 Product name?\n\nExample: Nike Air Max 270",
+  },
+  "composer.askColor": {
+    uz: "🎨 Mahsulot rangi?",
+    ru: "🎨 Цвет товара?",
+    en: "🎨 Product color?",
+  },
+  "composer.askSize": {
+    uz: "📏 O'lcham / variant?\n\nMasalan: 40, 41, 42, 43",
+    ru: "📏 Размер / вариант?\n\nНапример: 40, 41, 42, 43",
+    en: "📏 Size / variants?\n\nExample: 40, 41, 42, 43",
   },
   "composer.askPrice": {
-    uz: "3/6. Narxi? (faqat raqam, masalan: 750000)",
-    ru: "3/6. Цена? (только число, например: 750000)",
-    en: "3/6. Price? (numbers only, e.g. 750000)",
+    uz: "💰 Narxi?\n\nMasalan: 750000, 750 000 so'm, $99",
+    ru: "💰 Цена?\n\nНапример: 750000, 750 000 сум, $99",
+    en: "💰 Price?\n\nExamples: 750000, 750 000 so'm, $99",
   },
-  "composer.askInfo": {
-    uz: "4/6. Qisqacha ma'lumot qo'shing (tavsif).\n\n(O'tkazib yuborish uchun /skip yozing.)",
-    ru: "4/6. Добавьте краткое описание.\n\n(Чтобы пропустить, напишите /skip.)",
-    en: "4/6. Add a short product description.\n\n(Type /skip to skip.)",
+  "composer.askDeliveryYesNo": {
+    uz: "🚚 Yetkazib berish bormi?",
+    ru: "🚚 Есть доставка?",
+    en: "🚚 Is delivery available?",
   },
-  "composer.askSizes": {
-    uz: "5/6. O'lcham/rang bormi? (ixtiyoriy)\n\nMasalan: 40, 41, 42 / Qora, Oq\n(chapda o'lchamlar, \"/\" dan keyin ranglar — ranglar bo'lmasa shart emas)\n\n(O'tkazib yuborish uchun /skip yozing.)",
-    ru: "5/6. Есть размеры/цвета? (необязательно)\n\nНапример: 40, 41, 42 / Чёрный, Белый\n(слева размеры, после \"/\" цвета — цвета не обязательны)\n\n(Чтобы пропустить, напишите /skip.)",
-    en: "5/6. Sizes/colors? (optional)\n\nE.g.: 40, 41, 42 / Black, White\n(sizes on the left, colors after \"/\" — colors are optional)\n\n(Type /skip to skip.)",
+  "composer.askDeliveryDetails": {
+    uz: "Yetkazib berish tafsilotlari?\n\nMasalan: Toshkent bo'ylab 30 000 so'm",
+    ru: "Детали доставки?\n\nНапример: По Ташкенту 30 000 сум",
+    en: "Delivery details?\n\nExample: Tashkent bo'ylab 30 000 so'm",
   },
-  "composer.askDelivery": {
-    uz: "6/6. Yetkazib berish haqida ma'lumot? (ixtiyoriy)\n\n(O'tkazib yuborish uchun /skip yozing.)",
-    ru: "6/6. Информация о доставке? (необязательно)\n\n(Чтобы пропустить, напишите /skip.)",
-    en: "6/6. Delivery info? (optional)\n\n(Type /skip to skip.)",
+  "composer.askContact": {
+    uz: "📩 Buyurtma uchun mijozlar kimga murojaat qilsin?\n\nTelegram username yoki telefon raqam. Masalan: @nodirshop",
+    ru: "📩 К кому обращаться клиентам для заказа?\n\nTelegram username или номер телефона. Например: @nodirshop",
+    en: "📩 Who should customers contact to order?\n\nTelegram username or phone number. Example: @nodirshop",
   },
+  "composer.usePreviousContact": {
+    uz: (contact: string) => `Oldingi kontaktdan foydalanamizmi — ${contact}?`,
+    ru: (contact: string) => `Использовать предыдущий контакт — ${contact}?`,
+    en: (contact: string) => `Use previous contact ${contact}?`,
+  },
+  "composer.useBtn": { uz: "✅ Foydalanish", ru: "✅ Использовать", en: "✅ Use" },
+  "composer.changeContactBtn": { uz: "✏️ O'zgartirish", ru: "✏️ Изменить", en: "✏️ Change" },
+  "composer.skipBtn": { uz: "Skip", ru: "Skip", en: "Skip" },
+  "composer.notApplicableBtn": { uz: "Tegishli emas", ru: "Не применимо", en: "Not applicable" },
+  "composer.yesBtn": { uz: "✅ Ha", ru: "✅ Да", en: "✅ Yes" },
+  "composer.noBtn": { uz: "❌ Yo'q", ru: "❌ Нет", en: "❌ No" },
   "composer.chooseStyle": {
-    uz: "Uslubni tanlang:",
-    ru: "Выберите стиль:",
-    en: "Choose a style:",
+    uz: "Post uslubini tanlang:",
+    ru: "Выберите стиль поста:",
+    en: "Choose post style:",
   },
   "composer.generating": {
-    uz: "✨ Premium post tayyorlanmoqda...",
+    uz: "✨ Mahsulot tayyorlanmoqda...",
     ru: "✨ Готовлю премиальный пост...",
     en: "✨ Generating your premium post...",
   },
-  "composer.sendToChannelBtn": { uz: "✅ Kanalga yuborish", ru: "✅ Отправить в канал", en: "✅ Send to Channel" },
+  "composer.publishBtn": { uz: "✅ Joylash", ru: "✅ Опубликовать", en: "✅ Publish" },
   "composer.editBtn": { uz: "✏️ Tahrirlash", ru: "✏️ Изменить", en: "✏️ Edit" },
-  "composer.regenerateBtn": { uz: "🔄 Qayta yaratish", ru: "🔄 Сгенерировать заново", en: "🔄 Regenerate" },
+  "composer.regenerateTextBtn": { uz: "🔄 Matnni qayta yaratish", ru: "🔄 Пересоздать текст", en: "🔄 Regenerate Text" },
+  "composer.regeneratePreviewBtn": { uz: "🖼 Rasmni qayta yaratish", ru: "🖼 Пересоздать изображение", en: "🖼 Regenerate Preview" },
   "composer.changeStyleBtn": { uz: "🎨 Uslubni almashtirish", ru: "🎨 Сменить стиль", en: "🎨 Change Style" },
   "composer.cancelBtn": { uz: "❌ Bekor qilish", ru: "❌ Отмена", en: "❌ Cancel" },
+  "composer.backBtn": { uz: "⬅️ Orqaga", ru: "⬅️ Назад", en: "⬅️ Back" },
   "composer.editWhat": {
     uz: "Nimani tahrirlaymiz?",
     ru: "Что изменить?",
     en: "What would you like to edit?",
   },
+  "composer.promptColor": { uz: "Yangi rangni yozing:", ru: "Напишите новый цвет:", en: "Type the new color:" },
+  "composer.promptSizes": {
+    uz: "Yangi o'lcham/variantlarni yozing (vergul bilan ajrating):",
+    ru: "Напишите новые размеры/варианты (через запятую):",
+    en: "Type the new sizes/variants (comma separated):",
+  },
+  "composer.promptCaption": {
+    uz: "Yangi to'liq matnni yozing (post shu ko'rinishda joylanadi):",
+    ru: "Напишите новый полный текст (пост будет опубликован в этом виде):",
+    en: "Type the new full caption (the post will be published exactly as you write it):",
+  },
+  "composer.confirmPublish": {
+    uz: (channel: string) => `Joylanadimi:\n*${channel}*?`,
+    ru: (channel: string) => `Опубликовать в:\n*${channel}*?`,
+    en: (channel: string) => `Publish to:\n*${channel}*?`,
+  },
   "composer.whichChannel": {
-    uz: "Qaysi kanalga yuboraman?",
+    uz: "Qaysi kanalga joylayman?",
     ru: "В какой канал опубликовать?",
     en: "Where should I publish?",
   },
   "composer.noChannel": {
-    uz: "Sizda ulangan kanal yo'q. Avval \"🔗 Kanalimni ulash\" orqali kanal ulang.",
-    ru: "У вас нет подключённого канала. Сначала подключите канал через \"🔗 Подключить мой канал\".",
-    en: "You don't have a connected channel yet. Connect one first via \"🔗 Connect My Channel\".",
+    uz: "Sizda ulangan kanal yo'q. Avval \"🔗 Kanal ulash\" orqali kanal ulang.",
+    ru: "У вас нет подключённого канала. Сначала подключите канал через \"🔗 Подключить канал\".",
+    en: "You don't have a connected channel yet. Connect one first via \"🔗 Connect Channel\".",
   },
   "composer.publishing": {
     uz: "📤 Kanalga joylanmoqda...",
@@ -468,21 +598,21 @@ const MESSAGES = {
     en: "📤 Publishing to channel...",
   },
   "composer.publishedSuccess": {
-    uz: "✅ Muvaffaqiyatli joylandi",
-    ru: "✅ Успешно опубликовано",
-    en: "✅ Published successfully",
+    uz: "✅ Muvaffaqiyatli joylandi!",
+    ru: "✅ Успешно опубликовано!",
+    en: "✅ Published successfully!",
   },
   "composer.publishFailed": {
-    uz: (reason: string) => `⚠️ Joylab bo'lmadi: ${reason}`,
-    ru: (reason: string) => `⚠️ Не удалось опубликовать: ${reason}`,
-    en: (reason: string) => `⚠️ Couldn't publish: ${reason}`,
+    uz: (code: string) => `⚠️ Joylab bo'lmadi.\n\n${translatePublishError(code, "uz")}`,
+    ru: (code: string) => `⚠️ Не удалось опубликовать.\n\n${translatePublishError(code, "ru")}`,
+    en: (code: string) => `⚠️ Couldn't publish.\n\n${translatePublishError(code, "en")}`,
   },
   "composer.viewPostBtn": { uz: "👁 Postni ko'rish", ru: "👁 Смотреть пост", en: "👁 View Post" },
   "composer.createAnotherBtn": { uz: "➕ Yana yaratish", ru: "➕ Создать ещё", en: "➕ Create Another" },
   "composer.cancelled": {
-    uz: "Bekor qilindi. Boshqatdan boshlash uchun menyudan \"📢 Telegram post yaratish\"ni tanlang.",
-    ru: "Отменено. Чтобы начать заново, выберите в меню \"📢 Создать пост в Telegram\".",
-    en: "Cancelled. Pick \"📢 Telegram Channel Post\" from the menu to start again.",
+    uz: "Bekor qilindi. Boshqatdan boshlash uchun menyudan \"📢 Post yaratish\"ni tanlang.",
+    ru: "Отменено. Чтобы начать заново, выберите в меню \"📢 Создать пост\".",
+    en: "Cancelled. Pick \"📢 Create Product Post\" from the menu to start again.",
   },
   "composer.invalidPrice": {
     uz: "Iltimos, faqat raqam kiriting (masalan: 750000).",
@@ -522,7 +652,7 @@ const MESSAGES = {
   },
 } as const satisfies Record<string, Dict>;
 
-type MessageKey = keyof typeof MESSAGES;
+export type MessageKey = keyof typeof MESSAGES;
 
 export function t<K extends MessageKey>(
   lang: Lang,

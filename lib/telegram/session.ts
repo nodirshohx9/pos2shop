@@ -13,19 +13,20 @@ import { timed } from "./perf";
  */
 export type BotState =
   | "idle"
-  | "awaiting_channel_shop_name"
-  | "awaiting_channel_shop_slug"
-  | "awaiting_channel_forward"
+  | "awaiting_channel_identifier"
   | "awaiting_product_field"
   | "awaiting_import_confirmation"
   // Telegram post composer (bot-native "one product -> premium post" flow)
   | "awaiting_post_image"
   | "awaiting_post_name"
+  | "awaiting_post_color"
+  | "awaiting_post_size"
   | "awaiting_post_price"
-  | "awaiting_post_info"
-  | "awaiting_post_sizes"
-  | "awaiting_post_delivery"
+  | "awaiting_post_delivery_details"
+  | "awaiting_post_contact"
   | "awaiting_post_edit_field";
+
+export type PostEditField = "name" | "price" | "description" | "delivery" | "contact" | "color" | "sizes" | "caption";
 
 export interface PostDraft {
   imageUrl?: string;
@@ -35,17 +36,24 @@ export interface PostDraft {
   description?: string;
   sizes?: string[];
   colors?: string[];
+  deliveryAvailable?: boolean;
   delivery?: string;
   sellerContact?: string;
   productId?: string;
   telegramPostId?: string;
-  editField?: "name" | "price" | "description" | "delivery" | "contact";
+  editField?: PostEditField;
+}
+
+export interface PendingChannel {
+  telegramChannelId: number;
+  title: string;
+  username: string | null;
 }
 
 export interface BotSessionData {
-  // channel-connect flow
-  name?: string;
-  slug?: string;
+  // channel-connect flow: a channel identified (via forward or @username)
+  // but not yet verified/saved (used by the "🔄 Check Again" callback).
+  pendingChannel?: PendingChannel;
   // product field edit flow
   productId?: string;
   field?: "name" | "price" | "description" | "availability";

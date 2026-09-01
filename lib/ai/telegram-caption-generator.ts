@@ -10,14 +10,25 @@ export interface TelegramCaptionInput {
   oldPrice: number | null;
   currency: string;
   description: string | null;
-  sizes: string[];
   colors: string[];
+  sizes: string[];
   delivery: string | null;
   sellerContact: string | null;
   category: string | null;
   brandName: string | null;
+  /** Short, vetted, general facts from lib/ai/product-research.ts — never invented. */
+  researchedFacts: string[];
   selectedStyle: TelegramPostStyle;
   language: Lang;
+}
+
+/** What the model (or the mock) actually produces — the surrounding structure/emoji/separators are always code-controlled, never the model's. */
+interface CaptionParts {
+  headline: string;
+  body: string;
+  features: string[];
+  cta: string;
+  hashtags: string[];
 }
 
 export interface TelegramCaptionResult {
@@ -30,168 +41,249 @@ export interface TelegramCaptionResult {
 
 const STYLE_FLAVOR: Record<
   TelegramPostStyle,
-  { emoji: string; label: Record<Lang, string>; bullets: Record<Lang, string[]> }
+  { emoji: string; label: Record<Lang, string>; bullets: Record<Lang, string[]>; cta: Record<Lang, string>; maxFeatures: number }
 > = {
   premium: {
     emoji: "🔥",
-    label: { uz: "YANGI MODEL", ru: "НОВИНКА", en: "NEW ARRIVAL" },
+    label: { uz: "", ru: "", en: "" },
     bullets: {
-      uz: ["Zamonaviy dizayn", "Kundalik foydalanish uchun qulay", "Chegirmalar cheklangan vaqtga"],
-      ru: ["Современный дизайн", "Удобно для повседневной носки", "Ограниченное предложение"],
-      en: ["Modern design", "Great for everyday use", "Limited-time offer"],
+      uz: ["Zamonaviy dizayn", "Kundalik foydalanish uchun qulay", "Sifatli ijro"],
+      ru: ["Современный дизайн", "Удобно для повседневной носки", "Качественное исполнение"],
+      en: ["Modern design", "Great for everyday use", "Quality build"],
     },
+    cta: {
+      uz: "🛍 Buyurtma berish uchun admin bilan bog'laning.",
+      ru: "🛍 Свяжитесь с админом, чтобы оформить заказ.",
+      en: "🛍 Message the admin to place your order.",
+    },
+    maxFeatures: 3,
   },
   minimal: {
     emoji: "🖤",
     label: { uz: "", ru: "", en: "" },
     bullets: { uz: [], ru: [], en: [] },
+    cta: { uz: "Buyurtma uchun yozing.", ru: "Пишите для заказа.", en: "Message to order." },
+    maxFeatures: 0,
   },
   fashion: {
     emoji: "👗",
-    label: { uz: "YANGI KOLLEKSIYA", ru: "НОВАЯ КОЛЛЕКЦИЯ", en: "NEW COLLECTION" },
+    label: { uz: "", ru: "", en: "" },
     bullets: {
-      uz: ["Trend dizayn", "Har qanday obrazga mos", "Sifatli tikuv"],
-      ru: ["Трендовый дизайн", "Подходит к любому образу", "Качественный пошив"],
-      en: ["On-trend design", "Pairs with any outfit", "Quality finish"],
+      uz: ["Trend dizayn", "Har qanday obrazga mos"],
+      ru: ["Трендовый дизайн", "Подходит к любому образу"],
+      en: ["On-trend design", "Pairs with any outfit"],
     },
+    cta: {
+      uz: "🛍 O'lchamingizni tanlang va buyurtma bering.",
+      ru: "🛍 Выберите размер и оформите заказ.",
+      en: "🛍 Pick your size and order now.",
+    },
+    maxFeatures: 2,
   },
   electronics: {
     emoji: "⚡",
-    label: { uz: "TEXNIKA YANGILIGI", ru: "НОВИНКА ТЕХНИКИ", en: "TECH DROP" },
+    label: { uz: "", ru: "", en: "" },
     bullets: {
-      uz: ["Ishonchli ishlash", "Zamonaviy funksiyalar", "Kundalik foydalanish uchun"],
-      ru: ["Надёжная работа", "Современные функции", "Для ежедневного использования"],
-      en: ["Reliable performance", "Modern features", "Built for daily use"],
+      uz: ["Ishonchli ishlash", "Kundalik foydalanish uchun"],
+      ru: ["Надёжная работа", "Для ежедневного использования"],
+      en: ["Reliable performance", "Built for daily use"],
     },
+    cta: { uz: "🛍 Buyurtma uchun yozing.", ru: "🛍 Пишите для заказа.", en: "🛍 Message to order." },
+    maxFeatures: 2,
   },
   urgent_sale: {
     emoji: "🔥",
-    label: { uz: "FAQAT BUGUN — CHEGIRMA", ru: "ТОЛЬКО СЕГОДНЯ — СКИДКА", en: "TODAY ONLY — SALE" },
+    label: { uz: "CHEGIRMA", ru: "СКИДКА", en: "SALE" },
     bullets: {
-      uz: ["Miqdor cheklangan", "Birinchi kelgan — birinchi oladi", "Narx faqat shu kunga"],
-      ru: ["Количество ограничено", "Первым пришёл — первым купил", "Цена только сегодня"],
-      en: ["Limited stock", "First come, first served", "Price valid today only"],
+      uz: ["Miqdor cheklangan", "Birinchi kelgan — birinchi oladi"],
+      ru: ["Количество ограничено", "Первым пришёл — первым купил"],
+      en: ["Limited stock", "First come, first served"],
     },
+    cta: {
+      uz: "🛍 Shoshiling — miqdor cheklangan!",
+      ru: "🛍 Спешите — количество ограничено!",
+      en: "🛍 Hurry — limited stock!",
+    },
+    maxFeatures: 2,
   },
   luxury: {
     emoji: "💎",
-    label: { uz: "EKSKLYUZIV TAKLIF", ru: "ЭКСКЛЮЗИВНОЕ ПРЕДЛОЖЕНИЕ", en: "EXCLUSIVE OFFER" },
+    label: { uz: "", ru: "", en: "" },
     bullets: {
-      uz: ["Nafis dizayn", "Cheklangan miqdorda", "Yuqori did egalari uchun"],
-      ru: ["Изысканный дизайн", "Ограниченная партия", "Для тех, кто ценит стиль"],
-      en: ["Refined design", "Limited quantity", "For those who value style"],
+      uz: ["Nafis dizayn", "Cheklangan miqdorda"],
+      ru: ["Изысканный дизайн", "Ограниченная партия"],
+      en: ["Refined design", "Limited quantity"],
     },
+    cta: {
+      uz: "🛍 Batafsil ma'lumot uchun admin bilan bog'laning.",
+      ru: "🛍 Свяжитесь с админом для подробностей.",
+      en: "🛍 Contact the admin for details.",
+    },
+    maxFeatures: 2,
   },
 };
 
-const LABELS: Record<Lang, { price: string; sizes: string; colors: string; order: string; footer: string }> = {
-  uz: { price: "Narxi", sizes: "Razmerlar", colors: "Ranglar", order: "Buyurtma", footer: "🛍 Buyurtma berish uchun yozing" },
-  ru: { price: "Цена", sizes: "Размеры", colors: "Цвета", order: "Заказ", footer: "🛍 Пишите, чтобы заказать" },
-  en: { price: "Price", sizes: "Sizes", colors: "Colors", order: "Order", footer: "🛍 Message us to order" },
+const LABELS: Record<Lang, { price: string; sizes: string; colors: string; delivery: string; deliveryYes: string; contact: string }> = {
+  uz: { price: "Narxi", sizes: "Razmerlar", colors: "Rang", delivery: "Yetkazib berish", deliveryYes: "mavjud", contact: "Buyurtma uchun" },
+  ru: { price: "Цена", sizes: "Размеры", colors: "Цвет", delivery: "Доставка", deliveryYes: "доступна", contact: "Заказ" },
+  en: { price: "Price", sizes: "Sizes", colors: "Color", delivery: "Delivery", deliveryYes: "available", contact: "Order" },
 };
 
 function formatPrice(price: number, currency: string): string {
   return `${price.toLocaleString("en-US")} ${currency}`;
 }
 
-function mockCaption(input: TelegramCaptionInput): TelegramCaptionResult {
+function mockGuessFeatures(input: TelegramCaptionInput): string[] {
   const flavor = STYLE_FLAVOR[input.selectedStyle];
-  const L = LABELS[input.language];
-  const lines: string[] = [];
+  const fromResearch = input.researchedFacts.slice(0, flavor.maxFeatures);
+  if (fromResearch.length) return fromResearch;
+  return flavor.bullets[input.language].slice(0, flavor.maxFeatures);
+}
 
-  const title = `${flavor.emoji} ${input.productName.toUpperCase()}`;
-  lines.push(flavor.label[input.language] ? `${title} — ${flavor.label[input.language]}` : title);
-  lines.push("");
+function mockParts(input: TelegramCaptionInput): CaptionParts {
+  const flavor = STYLE_FLAVOR[input.selectedStyle];
+  const title = `${flavor.emoji} ${input.productName.toUpperCase()}${flavor.label[input.language] ? " — " + flavor.label[input.language] : ""}`;
 
-  if (input.description) lines.push(input.description.trim());
-
-  if (input.sizes.length) lines.push(`📏 ${L.sizes}: ${input.sizes.join(" / ")}`);
-  if (input.colors.length) lines.push(`🎨 ${L.colors}: ${input.colors.join(" / ")}`);
-
-  lines.push("");
-  if (input.price !== null) {
-    const hasDiscount = input.oldPrice && input.oldPrice > input.price;
-    lines.push(`💰 ${L.price}: ${formatPrice(input.price, input.currency)}${hasDiscount ? ` ~~${formatPrice(input.oldPrice!, input.currency)}~~` : ""}`);
-  }
-
-  if (input.delivery) {
-    lines.push("");
-    lines.push(`🚚 ${input.delivery}`);
-  }
-
-  const bullets = flavor.bullets[input.language];
-  if (bullets.length) {
-    lines.push("");
-    bullets.forEach((b) => lines.push(`✨ ${b}`));
-  }
-
-  if (input.sellerContact) {
-    lines.push("");
-    lines.push(`📩 ${L.order}:`);
-    lines.push(input.sellerContact);
-  }
-
-  lines.push("");
-  lines.push("────────────");
-  lines.push(L.footer);
-
-  const hashtags = [input.category, input.brandName, input.productName.split(/\s+/)[0]]
-    .filter(Boolean)
-    .map((t) => `#${String(t).replace(/[^a-zA-Z0-9']/g, "")}`)
-    .filter((t) => t.length > 1);
+  const bodyPieces = [input.description, ...input.researchedFacts.slice(0, 1)].filter(Boolean);
+  const body = bodyPieces.join(" ").trim();
 
   return {
     headline: title,
-    caption: lines.join("\n").replace(/\n{3,}/g, "\n\n").trim(),
-    hashtags,
-    style: input.selectedStyle,
-    provider: "mock",
+    body,
+    features: mockGuessFeatures(input),
+    cta: flavor.cta[input.language],
+    hashtags: buildHashtags(input),
   };
 }
 
-const SYSTEM_PROMPT = `You write short, premium-feeling Telegram sales-channel posts for a seller in Uzbekistan. Tasteful emoji, never spammy.
+function buildHashtags(input: TelegramCaptionInput): string[] {
+  return [input.brandName, input.category, input.productName.split(/\s+/)[0]]
+    .filter(Boolean)
+    .map((t) => `#${String(t).replace(/[^a-zA-Z0-9']/g, "")}`)
+    .filter((t) => t.length > 1)
+    .slice(0, 4);
+}
+
+/**
+ * Assembles the final, ready-to-post caption from validated parts. This is
+ * the ONE place formatting/emoji/separators/section order are decided —
+ * the model (or mock) only ever supplies the words, never the structure.
+ */
+function assembleCaption(parts: CaptionParts, input: TelegramCaptionInput): string {
+  const L = LABELS[input.language];
+  const lines: string[] = [];
+
+  lines.push(parts.headline);
+  lines.push("");
+
+  if (parts.body) {
+    lines.push(parts.body);
+    lines.push("");
+  }
+
+  if (parts.features.length) {
+    parts.features.forEach((f) => lines.push(`✨ ${f}`));
+    lines.push("");
+  }
+
+  if (input.colors.length) lines.push(`🎨 ${L.colors}: ${input.colors.join(" / ")}`);
+  if (input.sizes.length) lines.push(`📏 ${L.sizes}: ${input.sizes.join(" / ")}`);
+  if (input.colors.length || input.sizes.length) lines.push("");
+
+  if (input.price !== null) {
+    const hasDiscount = input.oldPrice && input.oldPrice > input.price;
+    lines.push(`💰 ${L.price}: ${formatPrice(input.price, input.currency)}${hasDiscount ? ` ~~${formatPrice(input.oldPrice!, input.currency)}~~` : ""}`);
+    lines.push("");
+  }
+
+  if (input.delivery) lines.push(`🚚 ${L.delivery}: ${L.deliveryYes}`);
+  if (input.sellerContact) lines.push(`📩 ${L.contact}: ${input.sellerContact}`);
+  if (input.delivery || input.sellerContact) lines.push("");
+
+  lines.push("━━━━━━━━━━━━━━");
+  lines.push(parts.cta);
+
+  if (parts.hashtags.length) {
+    lines.push("");
+    lines.push(parts.hashtags.join(" "));
+  }
+
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+const SYSTEM_PROMPT = `You write the WORDS for a premium Telegram sales post — not the layout. A separate program assembles the final message; you only supply short pieces.
 
 Return ONLY JSON of this exact shape:
-{ "headline": string, "caption": string, "hashtags": string[], "style": string }
+{ "headline": string, "body": string, "features": string[], "cta": string, "hashtags": string[] }
+
+- headline: short, punchy, product name mentioned, in the target language.
+- body: 1-2 sentences of honest, appealing description. You may use the researched facts given to you, and the seller's own description, but say nothing else.
+- features: 0-3 short phrases (not full sentences), each a genuine selling point grounded in what you were given.
+- cta: one short call-to-action sentence.
+- hashtags: 2-4 short hashtags (no spaces), based on the product name/category/brand.
 
 STRICT RULES:
-- Never invent facts (price, size, color, delivery, warranty, authenticity, material) beyond what's given.
+- Never state or imply: stock/availability, authenticity ("original"/"genuine"), warranty, free delivery, discount, exact technical specs, or country of manufacture — unless that exact fact was given to you.
+- Never invent a price, size, or color beyond what was given.
 - Write in the requested language exactly.
-- caption should be ready to post as-is (multi-line, uses \\n).
-- Keep it tasteful — a handful of well-placed emoji, not a wall of them.
-- Output valid JSON only, no markdown fences.`;
+- No emoji in your output — the assembler adds them. No markdown. Output valid JSON only.`;
 
-function coerceResult(raw: unknown, fallback: TelegramCaptionResult): TelegramCaptionResult {
+function coerceParts(raw: unknown, fallback: CaptionParts): CaptionParts {
   if (!raw || typeof raw !== "object") return fallback;
   const r = raw as Record<string, unknown>;
   return {
     headline: typeof r.headline === "string" && r.headline ? r.headline : fallback.headline,
-    caption: typeof r.caption === "string" && r.caption ? r.caption : fallback.caption,
+    body: typeof r.body === "string" ? r.body : fallback.body,
+    features: Array.isArray(r.features) ? r.features.filter((f) => typeof f === "string").slice(0, 3) : fallback.features,
+    cta: typeof r.cta === "string" && r.cta ? r.cta : fallback.cta,
     hashtags: Array.isArray(r.hashtags) ? r.hashtags.filter((h) => typeof h === "string") : fallback.hashtags,
-    style: fallback.style,
-    provider: fallback.provider,
   };
 }
 
 export async function generateTelegramCaption(input: TelegramCaptionInput): Promise<TelegramCaptionResult> {
   const config = await getResolvedAiConfig();
-  const fallback = mockCaption(input);
+  const fallbackParts = mockParts(input);
 
-  let result = fallback;
+  let parts = fallbackParts;
+  let provider = "mock";
+
   if (config.textProvider !== "mock") {
-    const raw = await callTextAi(config, SYSTEM_PROMPT, JSON.stringify(input));
+    const userPrompt = JSON.stringify({ ...input, researchedFacts: input.researchedFacts });
+    const raw = await callTextAi(config, SYSTEM_PROMPT, userPrompt);
     if (raw) {
       try {
-        result = { ...coerceResult(JSON.parse(stripJsonFence(raw)), fallback), provider: config.textProvider };
+        parts = coerceParts(JSON.parse(stripJsonFence(raw)), fallbackParts);
+        provider = config.textProvider;
+        console.log(`[gemini] caption generated (provider=${provider})`);
       } catch {
-        result = fallback;
+        parts = fallbackParts;
+        console.warn("[gemini] caption response was not valid JSON, using template fallback");
       }
+    } else {
+      console.warn("[gemini] caption call failed, using template fallback");
     }
   }
 
-  const facts = extractSellerFacts([input.description, input.delivery]);
-  const caption = sanitizeMarketingText(result.caption, facts);
-  const hashtags = sanitizeMarketingList(result.hashtags, facts);
+  // Guardrail: strip any unverified claim regardless of where the words
+  // came from (model or template) before assembling the final message.
+  const facts = extractSellerFacts([input.description, input.delivery, ...input.researchedFacts]);
+  const bodyResult = sanitizeMarketingText(parts.body, facts);
+  const featuresResult = sanitizeMarketingList(parts.features, facts);
+  const hashtagsResult = sanitizeMarketingList(parts.hashtags, facts);
 
-  return { ...result, caption: caption.text || fallback.caption, hashtags: hashtags.items };
+  const cleanParts: CaptionParts = {
+    headline: parts.headline,
+    body: bodyResult.text,
+    features: featuresResult.items,
+    cta: parts.cta,
+    hashtags: hashtagsResult.items.length ? hashtagsResult.items : buildHashtags(input),
+  };
+
+  return {
+    headline: cleanParts.headline,
+    caption: assembleCaption(cleanParts, input),
+    hashtags: cleanParts.hashtags,
+    style: input.selectedStyle,
+    provider,
+  };
 }

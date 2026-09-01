@@ -178,21 +178,68 @@ export async function getFileUrl(fileId: string): Promise<string> {
   return `${TELEGRAM_API}/file/bot${botToken()}/${result.file_path}`;
 }
 
-/**
- * Confirms the bot is an administrator of `chatId`. Used to verify channel
- * ownership during the channel-connect flow. In mock mode this always
- * succeeds so the flow can be tested end-to-end without a real channel.
- */
-export async function isBotAdminOfChat(chatId: number): Promise<boolean> {
-  if (!isTelegramConfigured()) return true;
+export interface ChatInfo {
+  id: number;
+  title?: string;
+  username?: string;
+  type: string;
+}
+
+/** Resolves a channel by numeric id or @username. Returns null if not found/inaccessible. */
+export async function getChat(idOrUsername: number | string): Promise<ChatInfo | null> {
+  if (!isTelegramConfigured()) {
+    // Mock mode: treat any @username as a resolvable channel so the connect
+    // flow can be tested end-to-end without a real one.
+    if (typeof idOrUsername === "string") {
+      const username = idOrUsername.replace(/^@/, "");
+      return { id: -Math.abs(hashCode(username)), title: `${username} (mock channel)`, username, type: "channel" };
+    }
+    return { id: idOrUsername, title: "Mock Channel", type: "channel" };
+  }
   try {
-    const member = await callTelegram<{ status: string }>("getChatMember", {
+    const chat = await callTelegram<ChatInfo>("getChat", { chat_id: idOrUsername });
+    return chat;
+  } catch {
+    return null;
+  }
+}
+
+function hashCode(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
+  return h;
+}
+
+export interface ChannelPermissionCheck {
+  exists: boolean;
+  isAdmin: boolean;
+  canPost: boolean;
+}
+
+/**
+ * Confirms the bot is an administrator of `chatId` AND can actually post
+ * messages there (channel admins can have posting rights revoked
+ * individually). Used to verify channel ownership during the
+ * channel-connect flow, and for the "🔄 Check Again" recheck. In mock mode
+ * this always succeeds so the flow can be tested end-to-end without a real
+ * channel.
+ */
+export async function checkBotChannelPermissions(chatId: number): Promise<ChannelPermissionCheck> {
+  if (!isTelegramConfigured()) return { exists: true, isAdmin: true, canPost: true };
+  try {
+    const member = await callTelegram<{ status: string; can_post_messages?: boolean }>("getChatMember", {
       chat_id: chatId,
       user_id: getBotId(),
     });
-    return member.status === "administrator" || member.status === "creator";
-  } catch {
-    return false;
+    if (member.status === "creator") return { exists: true, isAdmin: true, canPost: true };
+    if (member.status === "administrator") {
+      return { exists: true, isAdmin: true, canPost: member.can_post_messages !== false };
+    }
+    return { exists: true, isAdmin: false, canPost: false };
+  } catch (err) {
+    const message = (err as Error).message.toLowerCase();
+    if (message.includes("chat not found")) return { exists: false, isAdmin: false, canPost: false };
+    return { exists: true, isAdmin: false, canPost: false };
   }
 }
 

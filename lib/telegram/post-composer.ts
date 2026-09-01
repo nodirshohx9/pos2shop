@@ -4,17 +4,26 @@ import { getSession, setSession, clearSession } from "./session";
 import { resolveMessagePhotoUrl } from "./photo-utils";
 import { upsertManualProduct } from "@/lib/products/manual";
 import { generateTelegramPost, publishTelegramPost } from "./post-generation";
-import { t, type Lang } from "./i18n";
+import { t, type Lang, type MessageKey } from "./i18n";
 import { TELEGRAM_POST_STYLES } from "@/lib/constants";
+import type { PostEditField } from "./session";
 import type { TgMessage } from "./types";
 import type { Product, TelegramPost, TelegramPostStyle } from "@/types";
 
 async function getSellerShop(db: SupabaseClient, telegramUserId: number) {
-  const { data } = await db.from("shops").select("id, plan").eq("telegram_owner_id", telegramUserId).maybeSingle();
-  return data;
+  const { data } = await db.from("shops").select("*").eq("telegram_owner_id", telegramUserId).maybeSingle();
+  if (data) return data;
+
+  // Composing a post shouldn't require connecting a channel first — a bare
+  // shop is created on the fly and only matters once the seller actually
+  // publishes (at which point they'll need a connected channel anyway).
+  const { data: created, error } = await db.from("shops").insert({ telegram_owner_id: telegramUserId, name: "My Shop", slug: `shop-${telegramUserId}` }).select("*").maybeSingle();
+  if (created) return created;
+  console.error("[post] could not auto-create a shop:", error?.message);
+  return null;
 }
 
-function styleKeyboard(prefix: "composer:style" | string) {
+function styleKeyboard(prefix: string) {
   return inlineKeyboard(
     TELEGRAM_POST_STYLES.reduce<{ text: string; callback_data: string }[][]>((rows, s, i) => {
       const btn = { text: `${s.emoji} ${s.label}`, callback_data: `${prefix}:${s.id}` };
@@ -26,13 +35,8 @@ function styleKeyboard(prefix: "composer:style" | string) {
 }
 
 export async function startPostComposer(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
-  const shop = await getSellerShop(db, telegramUserId);
-  if (!shop) {
-    await sendMessage(chatId, t(lang, "shops.none"));
-    return;
-  }
-
   await setSession(db, telegramUserId, { state: "awaiting_post_image", data: { postDraft: {} } });
+  await sendMessage(chatId, t(lang, "composer.intro"));
   await sendMessage(chatId, t(lang, "composer.askImage"));
 }
 
@@ -45,6 +49,7 @@ export async function handleComposerPhoto(db: SupabaseClient, message: TgMessage
   const session = await getSession(db, telegramUserId);
   if (session.state !== "awaiting_post_image") return false;
 
+  console.log("[post] image received");
   const imageUrl = await resolveMessagePhotoUrl(message);
   await setSession(db, telegramUserId, {
     state: "awaiting_post_name",
@@ -54,7 +59,53 @@ export async function handleComposerPhoto(db: SupabaseClient, message: TgMessage
   return true;
 }
 
-/** Handles text replies during the composer flow (name/price/info/skip/edit). Returns true if consumed. */
+async function askColor(chatId: number, lang: Lang) {
+  await sendMessage(chatId, t(lang, "composer.askColor"), {
+    replyMarkup: inlineKeyboard([[{ text: t(lang, "composer.skipBtn"), callback_data: "composer:skipcolor" }]]),
+  });
+}
+
+async function askSize(chatId: number, lang: Lang) {
+  await sendMessage(chatId, t(lang, "composer.askSize"), {
+    replyMarkup: inlineKeyboard([[{ text: t(lang, "composer.notApplicableBtn"), callback_data: "composer:skipsize" }]]),
+  });
+}
+
+async function askDeliveryYesNo(chatId: number, lang: Lang) {
+  await sendMessage(chatId, t(lang, "composer.askDeliveryYesNo"), {
+    replyMarkup: inlineKeyboard([
+      [
+        { text: t(lang, "composer.yesBtn"), callback_data: "composer:deliveryyes" },
+        { text: t(lang, "composer.noBtn"), callback_data: "composer:deliveryno" },
+      ],
+    ]),
+  });
+}
+
+async function askContact(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
+  // The caller always calls this right after moving the draft along (delivery
+  // yes/no) with state left at "idle" — flip to awaiting_post_contact here so
+  // a seller who ignores the Use/Change buttons and just types a contact
+  // directly (allowed by spec) is still captured by handleComposerText.
+  const session = await getSession(db, telegramUserId);
+  await setSession(db, telegramUserId, { state: "awaiting_post_contact", data: session.data });
+
+  const shop = await getSellerShop(db, telegramUserId);
+  if (shop?.telegram_username) {
+    await sendMessage(chatId, t(lang, "composer.usePreviousContact", shop.telegram_username), {
+      replyMarkup: inlineKeyboard([
+        [
+          { text: t(lang, "composer.useBtn"), callback_data: "composer:usecontact" },
+          { text: t(lang, "composer.changeContactBtn"), callback_data: "composer:changecontact" },
+        ],
+      ]),
+    });
+    return;
+  }
+  await sendMessage(chatId, t(lang, "composer.askContact"));
+}
+
+/** Handles text replies during the composer flow. Returns true if consumed. */
 export async function handleComposerText(db: SupabaseClient, message: TgMessage, lang: Lang): Promise<boolean> {
   const telegramUserId = message.from?.id;
   const chatId = message.chat.id;
@@ -75,7 +126,20 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
       await sendMessage(chatId, t(lang, "connect.nameTooShort"));
       return true;
     }
-    await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: { ...draft, name: text } } });
+    await setSession(db, telegramUserId, { state: "awaiting_post_color", data: { postDraft: { ...draft, name: text } } });
+    await askColor(chatId, lang);
+    return true;
+  }
+
+  if (session.state === "awaiting_post_color") {
+    await setSession(db, telegramUserId, { state: "awaiting_post_size", data: { postDraft: { ...draft, colors: [text] } } });
+    await askSize(chatId, lang);
+    return true;
+  }
+
+  if (session.state === "awaiting_post_size") {
+    const sizes = text.split(",").map((s) => s.trim()).filter(Boolean);
+    await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: { ...draft, sizes } } });
     await sendMessage(chatId, t(lang, "composer.askPrice"));
     return true;
   }
@@ -86,35 +150,20 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
       await sendMessage(chatId, t(lang, "composer.invalidPrice"));
       return true;
     }
-    await setSession(db, telegramUserId, { state: "awaiting_post_info", data: { postDraft: { ...draft, price: num } } });
-    await sendMessage(chatId, t(lang, "composer.askInfo"));
+    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, price: num } } });
+    await askDeliveryYesNo(chatId, lang);
     return true;
   }
 
-  if (session.state === "awaiting_post_info") {
-    const description = text === "/skip" ? undefined : text;
-    await setSession(db, telegramUserId, { state: "awaiting_post_sizes", data: { postDraft: { ...draft, description } } });
-    await sendMessage(chatId, t(lang, "composer.askSizes"));
+  if (session.state === "awaiting_post_delivery_details") {
+    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, delivery: text } } });
+    await askContact(db, chatId, telegramUserId, lang);
     return true;
   }
 
-  if (session.state === "awaiting_post_sizes") {
-    let sizes: string[] | undefined;
-    let colors: string[] | undefined;
-    if (text !== "/skip") {
-      const [sizesPart, colorsPart] = text.split("/");
-      sizes = sizesPart.split(",").map((s) => s.trim()).filter(Boolean);
-      if (colorsPart) colors = colorsPart.split(",").map((c) => c.trim()).filter(Boolean);
-    }
-    await setSession(db, telegramUserId, { state: "awaiting_post_delivery", data: { postDraft: { ...draft, sizes, colors } } });
-    await sendMessage(chatId, t(lang, "composer.askDelivery"));
-    return true;
-  }
-
-  if (session.state === "awaiting_post_delivery") {
-    const delivery = text === "/skip" ? undefined : text;
-    const nextDraft = { ...draft, delivery };
-    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: nextDraft } });
+  if (session.state === "awaiting_post_contact") {
+    const contact = text.startsWith("@") || /^\+?\d/.test(text) ? text : `@${text}`;
+    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, sellerContact: contact } } });
     await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
     return true;
   }
@@ -127,19 +176,65 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
   return false;
 }
 
+/** Handles the composer's Skip/Not-applicable/Yes/No/Use/Change inline buttons. */
+export async function handleComposerButton(db: SupabaseClient, action: string, chatId: number, telegramUserId: number, lang: Lang) {
+  const session = await getSession(db, telegramUserId);
+  const draft = session.data.postDraft ?? {};
+
+  if (action === "skipcolor") {
+    await setSession(db, telegramUserId, { state: "awaiting_post_size", data: { postDraft: draft } });
+    await askSize(chatId, lang);
+    return;
+  }
+  if (action === "skipsize") {
+    await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: draft } });
+    await sendMessage(chatId, t(lang, "composer.askPrice"));
+    return;
+  }
+  if (action === "deliveryyes") {
+    await setSession(db, telegramUserId, { state: "awaiting_post_delivery_details", data: { postDraft: { ...draft, deliveryAvailable: true } } });
+    await sendMessage(chatId, t(lang, "composer.askDeliveryDetails"));
+    return;
+  }
+  if (action === "deliveryno") {
+    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, deliveryAvailable: false } } });
+    await askContact(db, chatId, telegramUserId, lang);
+    return;
+  }
+  if (action === "usecontact") {
+    const shop = await getSellerShop(db, telegramUserId);
+    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, sellerContact: shop?.telegram_username ?? undefined } } });
+    await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
+    return;
+  }
+  if (action === "changecontact") {
+    await setSession(db, telegramUserId, { state: "awaiting_post_contact", data: { postDraft: draft } });
+    await sendMessage(chatId, t(lang, "composer.askContact"));
+    return;
+  }
+}
+
 async function applyEditAndRegenerate(
   db: SupabaseClient,
   chatId: number,
   telegramUserId: number,
   lang: Lang,
   telegramPostId: string,
-  field: "name" | "price" | "description" | "delivery" | "contact",
+  field: PostEditField,
   value: string
 ) {
   const { data: post } = await db.from("telegram_posts").select("*, products(*)").eq("id", telegramPostId).single();
   if (!post) {
     await clearSession(db, telegramUserId);
     await sendMessage(chatId, t(lang, "productCard.notFound"));
+    return;
+  }
+
+  if (field === "caption") {
+    await db.from("telegram_posts").update({ caption: value, status: "ready" }).eq("id", telegramPostId);
+    await clearSession(db, telegramUserId);
+    const { data: updatedPost } = await db.from("telegram_posts").select("*").eq("id", telegramPostId).single();
+    await sendPreview(chatId, lang, updatedPost as TelegramPost);
     return;
   }
 
@@ -161,6 +256,10 @@ async function applyEditAndRegenerate(
     update.delivery_info = value;
   } else if (field === "contact") {
     update.seller_contact = value.startsWith("@") || /^\+?\d/.test(value) ? value : `@${value}`;
+  } else if (field === "color") {
+    update.colors = [value];
+  } else if (field === "sizes") {
+    update.sizes = value.split(",").map((s) => s.trim()).filter(Boolean);
   } else {
     update.description = value;
   }
@@ -179,25 +278,27 @@ async function regenerateAndSend(
   lang: Lang,
   product: Product,
   style: TelegramPostStyle,
-  existingPostId?: string
+  existingPostId?: string,
+  options?: { text?: boolean; image?: boolean }
 ) {
   await sendMessage(chatId, t(lang, "composer.generating"));
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-  const post = await generateTelegramPost(db, product, style, lang, appUrl, existingPostId);
+  const post = await generateTelegramPost(db, product, style, lang, appUrl, existingPostId, options);
   await sendPreview(chatId, lang, post);
 }
 
-async function sendPreview(chatId: number, lang: Lang, post: TelegramPost) {
+export async function sendPreview(chatId: number, lang: Lang, post: TelegramPost) {
   const buttons = [
-    [{ text: t(lang, "composer.sendToChannelBtn"), callback_data: `post:send:${post.id}` }],
+    [{ text: t(lang, "composer.publishBtn"), callback_data: `post:publish:${post.id}` }],
     [
       { text: t(lang, "composer.editBtn"), callback_data: `post:editmenu:${post.id}` },
-      { text: t(lang, "composer.regenerateBtn"), callback_data: `post:regen:${post.id}` },
+      { text: t(lang, "composer.regenerateTextBtn"), callback_data: `post:regentext:${post.id}` },
     ],
     [
+      { text: t(lang, "composer.regeneratePreviewBtn"), callback_data: `post:regenimg:${post.id}` },
       { text: t(lang, "composer.changeStyleBtn"), callback_data: `post:restyle:${post.id}` },
-      { text: t(lang, "composer.cancelBtn"), callback_data: `post:cancel:${post.id}` },
     ],
+    [{ text: t(lang, "composer.cancelBtn"), callback_data: `post:cancel:${post.id}` }],
   ];
 
   if (post.preview_image_url) {
@@ -219,19 +320,17 @@ export async function handleInitialStyleCallback(db: SupabaseClient, style: Tele
     return;
   }
 
-  await sendMessage(chatId, t(lang, "composer.generating"));
-
   const product = await upsertManualProduct(db, {
     shopId: shop.id,
     name: draft.name,
     price: draft.price,
     oldPrice: draft.oldPrice ?? null,
     currency: "UZS",
-    description: draft.description ?? null,
+    description: null,
     category: null,
     sizes: draft.sizes ?? [],
     colors: draft.colors ?? [],
-    deliveryInfo: draft.delivery ?? null,
+    deliveryInfo: draft.deliveryAvailable ? (draft.delivery ?? null) : null,
     paymentInfo: null,
     brandName: null,
     sellerContact: draft.sellerContact ?? null,
@@ -240,30 +339,56 @@ export async function handleInitialStyleCallback(db: SupabaseClient, style: Tele
     publish: false,
   });
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-  const fullProduct = { ...product, product_images: draft.imageUrl ? [{ id: "", product_id: product.id, image_url: draft.imageUrl, sort_order: 0, telegram_file_id: null }] : [] };
-  const post = await generateTelegramPost(db, fullProduct, style, lang, appUrl);
+  // Save the contact as the seller's default so next time we can offer
+  // "use previous contact?" instead of asking again.
+  if (draft.sellerContact && draft.sellerContact !== shop.telegram_username) {
+    await db.from("shops").update({ telegram_username: draft.sellerContact }).eq("id", shop.id);
+  }
 
-  await setSession(db, telegramUserId, {
-    state: "idle",
-    data: { postDraft: { ...draft, productId: product.id, telegramPostId: post.id } },
-  });
+  const fullProduct = {
+    ...product,
+    product_images: draft.imageUrl ? [{ id: "", product_id: product.id, image_url: draft.imageUrl, sort_order: 0, telegram_file_id: null }] : [],
+  };
 
-  await sendPreview(chatId, lang, post);
+  await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, productId: product.id } } });
+  await regenerateAndSend(db, chatId, telegramUserId, lang, fullProduct, style);
+
+  // Stash the just-created post id for later callbacks that read it from
+  // session (multi-channel picker) — regenerateAndSend already sent the
+  // preview; grab the row it created.
+  const { data: latestPost } = await db
+    .from("telegram_posts")
+    .select("id")
+    .eq("product_id", product.id)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (latestPost) {
+    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, productId: product.id, telegramPostId: latestPost.id } } });
+  }
 }
 
-/** Regenerate / change-style / edit-menu / cancel / send callbacks, all keyed by telegramPostId in callback_data. */
-export async function handlePostCallback(db: SupabaseClient, action: string, postId: string, chatId: number, telegramUserId: number, lang: Lang) {
-  const { data: post } = await db.from("telegram_posts").select("*, shops!inner(user_id, telegram_owner_id)").eq("id", postId).maybeSingle();
+async function loadOwnedPost(db: SupabaseClient, postId: string, telegramUserId: number) {
+  const { data: post } = await db.from("telegram_posts").select("*, shops!inner(telegram_owner_id)").eq("id", postId).maybeSingle();
   const owner = (post?.shops as unknown as { telegram_owner_id: number | null } | null)?.telegram_owner_id;
-  if (!post || owner !== telegramUserId) {
+  if (!post || owner !== telegramUserId) return null;
+  return post;
+}
+
+/** Regenerate-text / regenerate-image / change-style / edit-menu / cancel / publish callbacks, all keyed by telegramPostId. */
+export async function handlePostCallback(db: SupabaseClient, action: string, postId: string, chatId: number, telegramUserId: number, lang: Lang) {
+  const post = await loadOwnedPost(db, postId, telegramUserId);
+  if (!post) {
     await sendMessage(chatId, t(lang, "productCard.notFound"));
     return;
   }
 
-  if (action === "regen") {
+  if (action === "regentext" || action === "regenimg") {
     const { data: product } = await db.from("products").select("*, product_images(*)").eq("id", post.product_id).single();
-    await regenerateAndSend(db, chatId, telegramUserId, lang, product as Product, post.style, post.id);
+    await regenerateAndSend(db, chatId, telegramUserId, lang, product as Product, post.style, post.id, {
+      text: action === "regentext",
+      image: action === "regenimg",
+    });
     return;
   }
 
@@ -280,12 +405,22 @@ export async function handlePostCallback(db: SupabaseClient, action: string, pos
           { text: t(lang, "product.field.price"), callback_data: `post:ef:${postId}:p` },
         ],
         [
-          { text: t(lang, "product.field.description"), callback_data: `post:ef:${postId}:d` },
-          { text: t(lang, "product.field.delivery"), callback_data: `post:ef:${postId}:l` },
+          { text: t(lang, "product.field.color"), callback_data: `post:ef:${postId}:co` },
+          { text: t(lang, "product.field.sizes"), callback_data: `post:ef:${postId}:s` },
         ],
-        [{ text: t(lang, "product.field.contact"), callback_data: `post:ef:${postId}:c` }],
+        [
+          { text: t(lang, "product.field.delivery"), callback_data: `post:ef:${postId}:l` },
+          { text: t(lang, "product.field.contact"), callback_data: `post:ef:${postId}:c` },
+        ],
+        [{ text: t(lang, "product.field.caption"), callback_data: `post:ef:${postId}:cap` }],
+        [{ text: t(lang, "composer.backBtn"), callback_data: `post:back:${postId}` }],
       ]),
     });
+    return;
+  }
+
+  if (action === "back") {
+    await sendPreview(chatId, lang, post as TelegramPost);
     return;
   }
 
@@ -295,7 +430,7 @@ export async function handlePostCallback(db: SupabaseClient, action: string, pos
     return;
   }
 
-  if (action === "send") {
+  if (action === "publish") {
     const { data: channels } = await db
       .from("telegram_channels")
       .select("id, channel_title, channel_username")
@@ -307,47 +442,62 @@ export async function handlePostCallback(db: SupabaseClient, action: string, pos
       return;
     }
 
-    if (channels.length === 1) {
-      await doPublish(db, chatId, lang, postId, channels[0].id, channels[0].channel_username);
-      return;
-    }
-
     const session = await getSession(db, telegramUserId);
     await setSession(db, telegramUserId, { state: session.state, data: { ...session.data, postDraft: { ...session.data.postDraft, telegramPostId: postId } } });
 
+    if (channels.length === 1) {
+      await sendMessage(chatId, t(lang, "composer.confirmPublish", channels[0].channel_title || channels[0].channel_username || "Channel"), {
+        replyMarkup: inlineKeyboard([
+          [
+            { text: t(lang, "composer.publishBtn"), callback_data: `post:sendto:${channels[0].id}` },
+            { text: t(lang, "composer.backBtn"), callback_data: `post:back:${postId}` },
+          ],
+        ]),
+      });
+      return;
+    }
+
     await sendMessage(chatId, t(lang, "composer.whichChannel"), {
-      replyMarkup: inlineKeyboard(channels.map((c) => [{ text: c.channel_title || c.channel_username || "Channel", callback_data: `post:sendto:${c.id}` }])),
+      replyMarkup: inlineKeyboard([
+        ...channels.map((c) => [{ text: `📺 ${c.channel_title || c.channel_username || "Channel"}`, callback_data: `post:sendto:${c.id}` }]),
+        [{ text: t(lang, "composer.cancelBtn"), callback_data: `post:back:${postId}` }],
+      ]),
     });
   }
 }
 
 export async function handleSetStyleCallback(db: SupabaseClient, postId: string, style: TelegramPostStyle, chatId: number, telegramUserId: number, lang: Lang) {
-  const { data: post } = await db.from("telegram_posts").select("*, shops!inner(telegram_owner_id)").eq("id", postId).maybeSingle();
-  const owner = (post?.shops as unknown as { telegram_owner_id: number | null } | null)?.telegram_owner_id;
-  if (!post || owner !== telegramUserId) return;
+  const post = await loadOwnedPost(db, postId, telegramUserId);
+  if (!post) return;
 
   const { data: product } = await db.from("products").select("*, product_images(*)").eq("id", post.product_id).single();
   await regenerateAndSend(db, chatId, telegramUserId, lang, product as Product, style, postId);
 }
 
-const EDIT_FIELD_CODES = {
+const EDIT_FIELD_CODES: Record<string, PostEditField> = {
   n: "name",
   p: "price",
   d: "description",
   l: "delivery",
   c: "contact",
-} as const;
+  co: "color",
+  s: "sizes",
+  cap: "caption",
+};
 
-const EDIT_FIELD_PROMPTS = {
+const EDIT_FIELD_PROMPTS: Record<PostEditField, MessageKey> = {
   name: "product.promptName",
   price: "product.promptPrice",
   description: "product.promptDescription",
   delivery: "product.promptDelivery",
   contact: "product.promptContact",
-} as const;
+  color: "composer.promptColor",
+  sizes: "composer.promptSizes",
+  caption: "composer.promptCaption",
+};
 
 export async function handleEditFieldCallback(db: SupabaseClient, postId: string, fieldCode: string, chatId: number, telegramUserId: number, lang: Lang) {
-  const field = EDIT_FIELD_CODES[fieldCode as keyof typeof EDIT_FIELD_CODES] ?? "description";
+  const field = EDIT_FIELD_CODES[fieldCode] ?? "description";
   const session = await getSession(db, telegramUserId);
   await setSession(db, telegramUserId, {
     state: "awaiting_post_edit_field",
@@ -363,24 +513,29 @@ export async function handleSendToChannelCallback(db: SupabaseClient, channelDbI
     await sendMessage(chatId, t(lang, "productCard.notFound"));
     return;
   }
-  const { data: channel } = await db.from("telegram_channels").select("channel_username").eq("id", channelDbId).maybeSingle();
-  await doPublish(db, chatId, lang, postId, channelDbId, channel?.channel_username ?? null);
+  await doPublish(db, chatId, lang, postId, channelDbId, telegramUserId);
 }
 
-async function doPublish(db: SupabaseClient, chatId: number, lang: Lang, postId: string, channelDbId: string, channelUsername: string | null | undefined) {
+async function doPublish(db: SupabaseClient, chatId: number, lang: Lang, postId: string, channelDbId: string, telegramUserId: number) {
+  const { data: channel } = await db.from("telegram_channels").select("channel_username").eq("id", channelDbId).maybeSingle();
+
   await sendMessage(chatId, t(lang, "composer.publishing"));
   const result = await publishTelegramPost(db, postId, channelDbId);
 
   if (!result.ok) {
-    await sendMessage(chatId, t(lang, "composer.publishFailed", result.error ?? "unknown error"));
+    await sendMessage(chatId, t(lang, "composer.publishFailed", result.error ?? "UNKNOWN"));
     return;
   }
 
+  const { data: post } = await db.from("telegram_posts").select("shop_id").eq("id", postId).maybeSingle();
+  if (post) await db.from("shops").update({ last_channel_id: channelDbId }).eq("id", post.shop_id);
+
   const buttons = [];
-  if (channelUsername && result.telegramMessageId) {
-    buttons.push([{ text: t(lang, "composer.viewPostBtn"), url: `https://t.me/${channelUsername}/${result.telegramMessageId}` }]);
+  if (channel?.channel_username && result.telegramMessageId) {
+    buttons.push([{ text: t(lang, "composer.viewPostBtn"), url: `https://t.me/${channel.channel_username}/${result.telegramMessageId}` }]);
   }
   buttons.push([{ text: t(lang, "composer.createAnotherBtn"), callback_data: "post:createanother" }]);
 
+  await clearSession(db, telegramUserId);
   await sendMessage(chatId, t(lang, "composer.publishedSuccess"), { replyMarkup: inlineKeyboard(buttons) });
 }
