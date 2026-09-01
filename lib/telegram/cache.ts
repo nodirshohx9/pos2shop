@@ -37,9 +37,22 @@ class TTLCache<K, V> {
   }
 }
 
-// Language rarely changes mid-session; 10 minutes keeps repeat /start and
-// callback taps from ever touching the DB.
-export const languageCache = new TTLCache<number, string>(10 * 60 * 1000);
+// The full telegram_bot_sessions row (state + conversation data + language),
+// keyed by telegram_user_id. getSession()/getLanguage() in session.ts both
+// read from this ONE shared cache and populate it together from a single
+// combined query, so a whole Telegram update — which routinely calls both,
+// from dispatch.ts plus several sub-handlers checking conversation state —
+// costs at most one database round trip no matter how many call sites ask.
+// setSession()/setLanguage() write through it immediately, so state set
+// earlier in the same update is visible to later reads with zero DB calls.
+// 10 minutes: long enough that an active conversation never re-hits the DB
+// between steps, short enough to reconcile with the DB again periodically.
+export interface BotSessionCacheEntry {
+  state: string;
+  data: unknown;
+  language: string | null;
+}
+export const botSessionCache = new TTLCache<number, BotSessionCacheEntry>(10 * 60 * 1000);
 
 // Channel -> shop mapping only changes when a seller (dis)connects a
 // channel — a short TTL is enough to absorb bursty posting without going

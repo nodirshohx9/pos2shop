@@ -494,9 +494,9 @@ const MESSAGES = {
     en: "1/6. Send the product image.\n\n(Type /skip to continue without one.)",
   },
   "composer.intro": {
-    uz: "Mahsulot ma'lumotlarini yuboring.\n\n*Talab qilinadi:*\n📸 Mahsulot rasmi\n📝 Mahsulot nomi\n💰 Narxi\n\n*Ixtiyoriy, lekin tavsiya etiladi:*\n🎨 Rang\n📏 O'lcham/variant\n🚚 Yetkazib berish\n📩 Admin kontakti\n\nImkon bo'lsa mahsulotni tadqiq qilib, tavsifni yaxshilayman, preview rasm tayyorlayman va premium Telegram post shakllantiraman.",
-    ru: "Отправьте информацию о товаре.\n\n*Обязательно:*\n📸 Фото товара\n📝 Название товара\n💰 Цена\n\n*Необязательно, но рекомендуется:*\n🎨 Цвет\n📏 Размер/вариант\n🚚 Доставка\n📩 Контакт админа\n\nПри возможности я изучу товар, улучшу описание, подготовлю превью-изображение и соберу премиальный пост.",
-    en: "Send me your product information.\n\n*Required:*\n📸 Product photo\n📝 Product name\n💰 Price\n\n*Optional but recommended:*\n🎨 Color\n📏 Size / variants\n🚚 Delivery\n📩 Contact admin\n\nI will research the product when possible, create a better description, design a preview image, and prepare a premium Telegram post.",
+    uz: "Mahsulot ma'lumotlarini yuboring.\n\n*Talab qilinadi:*\n📝 Mahsulot nomi\n💰 Narxi\n\n*Tavsiya etiladi:*\n📸 Mahsulot rasmi\n🎨 Rang\n📏 O'lcham / variant\n🚚 Yetkazib berish\n📩 Admin kontakti\n\nImkon bo'lsa mahsulotni tadqiq qilib, tavsifni yaxshilayman, preview rasm tayyorlayman va premium Telegram post shakllantiraman.",
+    ru: "Отправьте информацию о товаре.\n\n*Обязательно:*\n📝 Название товара\n💰 Цена\n\n*Рекомендуется:*\n📸 Фото товара\n🎨 Цвет\n📏 Размер/вариант\n🚚 Доставка\n📩 Контакт админа\n\nПри возможности я изучу товар, улучшу описание, подготовлю превью-изображение и соберу премиальный пост.",
+    en: "Send me your product information.\n\n*Required:*\n📝 Product name\n💰 Price\n\n*Recommended:*\n📸 Product photo\n🎨 Color\n📏 Size / variants\n🚚 Delivery\n📩 Contact admin\n\nI will research the product when possible, create a better description, design a preview image, and prepare a premium Telegram post.",
   },
   "composer.askName": {
     uz: "📝 Mahsulot nomi?\n\nMasalan: Nike Air Max 270",
@@ -538,7 +538,7 @@ const MESSAGES = {
     ru: (contact: string) => `Использовать предыдущий контакт — ${contact}?`,
     en: (contact: string) => `Use previous contact ${contact}?`,
   },
-  "composer.useBtn": { uz: "✅ Foydalanish", ru: "✅ Использовать", en: "✅ Use" },
+  "composer.useBtn": { uz: "✅ Ha", ru: "✅ Да", en: "✅ Yes" },
   "composer.changeContactBtn": { uz: "✏️ O'zgartirish", ru: "✏️ Изменить", en: "✏️ Change" },
   "composer.skipBtn": { uz: "Skip", ru: "Skip", en: "Skip" },
   "composer.notApplicableBtn": { uz: "Tegishli emas", ru: "Не применимо", en: "Not applicable" },
@@ -554,11 +554,12 @@ const MESSAGES = {
     ru: "✨ Готовлю премиальный пост...",
     en: "✨ Generating your premium post...",
   },
-  "composer.publishBtn": { uz: "✅ Joylash", ru: "✅ Опубликовать", en: "✅ Publish" },
+  "composer.publishBtn": { uz: "✅ Kanalga yuborish", ru: "✅ Отправить в канал", en: "✅ Send to Channel" },
+  "composer.sendBtn": { uz: "✅ Yuborish", ru: "✅ Отправить", en: "✅ Send" },
   "composer.editBtn": { uz: "✏️ Tahrirlash", ru: "✏️ Изменить", en: "✏️ Edit" },
   "composer.regenerateTextBtn": { uz: "🔄 Matnni qayta yaratish", ru: "🔄 Пересоздать текст", en: "🔄 Regenerate Text" },
-  "composer.regeneratePreviewBtn": { uz: "🖼 Rasmni qayta yaratish", ru: "🖼 Пересоздать изображение", en: "🖼 Regenerate Preview" },
-  "composer.changeStyleBtn": { uz: "🎨 Uslubni almashtirish", ru: "🎨 Сменить стиль", en: "🎨 Change Style" },
+  "composer.regeneratePreviewBtn": { uz: "🖼 Preview qayta yaratish", ru: "🖼 Пересоздать превью", en: "🖼 Regenerate Preview" },
+  "composer.changeStyleBtn": { uz: "🎨 Stilni almashtirish", ru: "🎨 Сменить стиль", en: "🎨 Change Style" },
   "composer.cancelBtn": { uz: "❌ Bekor qilish", ru: "❌ Отмена", en: "❌ Cancel" },
   "composer.backBtn": { uz: "⬅️ Orqaga", ru: "⬅️ Назад", en: "⬅️ Back" },
   "composer.editWhat": {
@@ -578,14 +579,14 @@ const MESSAGES = {
     en: "Type the new full caption (the post will be published exactly as you write it):",
   },
   "composer.confirmPublish": {
-    uz: (channel: string) => `Joylanadimi:\n*${channel}*?`,
-    ru: (channel: string) => `Опубликовать в:\n*${channel}*?`,
-    en: (channel: string) => `Publish to:\n*${channel}*?`,
+    uz: (channel: string) => `*${channel}* kanaliga yuborilsinmi?`,
+    ru: (channel: string) => `Отправить в канал *${channel}*?`,
+    en: (channel: string) => `Send to *${channel}*?`,
   },
   "composer.whichChannel": {
-    uz: "Qaysi kanalga joylayman?",
-    ru: "В какой канал опубликовать?",
-    en: "Where should I publish?",
+    uz: "Qaysi kanalga yuborilsin?",
+    ru: "В какой канал отправить?",
+    en: "Which channel should I send it to?",
   },
   "composer.noChannel": {
     uz: "Sizda ulangan kanal yo'q. Avval \"🔗 Kanal ulash\" orqali kanal ulang.",
@@ -598,9 +599,9 @@ const MESSAGES = {
     en: "📤 Publishing to channel...",
   },
   "composer.publishedSuccess": {
-    uz: "✅ Muvaffaqiyatli joylandi!",
-    ru: "✅ Успешно опубликовано!",
-    en: "✅ Published successfully!",
+    uz: (channel: string) => `✅ Post kanalga joylandi!\n\nKanal:\n${channel}`,
+    ru: (channel: string) => `✅ Пост опубликован в канале!\n\nКанал:\n${channel}`,
+    en: (channel: string) => `✅ Post published to the channel!\n\nChannel:\n${channel}`,
   },
   "composer.publishFailed": {
     uz: (code: string) => `⚠️ Joylab bo'lmadi.\n\n${translatePublishError(code, "uz")}`,
@@ -608,16 +609,26 @@ const MESSAGES = {
     en: (code: string) => `⚠️ Couldn't publish.\n\n${translatePublishError(code, "en")}`,
   },
   "composer.viewPostBtn": { uz: "👁 Postni ko'rish", ru: "👁 Смотреть пост", en: "👁 View Post" },
-  "composer.createAnotherBtn": { uz: "➕ Yana yaratish", ru: "➕ Создать ещё", en: "➕ Create Another" },
+  "composer.createAnotherBtn": { uz: "➕ Yangi post yaratish", ru: "➕ Создать новый пост", en: "➕ Create Another" },
   "composer.cancelled": {
-    uz: "Bekor qilindi. Boshqatdan boshlash uchun menyudan \"📢 Post yaratish\"ni tanlang.",
-    ru: "Отменено. Чтобы начать заново, выберите в меню \"📢 Создать пост\".",
-    en: "Cancelled. Pick \"📢 Create Product Post\" from the menu to start again.",
+    uz: "❌ Post yaratish bekor qilindi.",
+    ru: "❌ Создание поста отменено.",
+    en: "❌ Post creation cancelled.",
   },
   "composer.invalidPrice": {
     uz: "Iltimos, faqat raqam kiriting (masalan: 750000).",
     ru: "Пожалуйста, введите только число (например: 750000).",
     en: "Please enter numbers only (e.g. 750000).",
+  },
+  "composer.nameRequired": {
+    uz: "Mahsulot nomi kerak. Iltimos, nomini kiriting.",
+    ru: "Название товара обязательно. Пожалуйста, введите название.",
+    en: "Product name is required. Please enter it.",
+  },
+  "composer.priceRequired": {
+    uz: "Narx majburiy. Iltimos, narxni kiriting.",
+    ru: "Цена обязательна. Пожалуйста, введите цену.",
+    en: "Price is required. Please enter it.",
   },
 
   // --- product library (My Products) ---

@@ -6,9 +6,17 @@ import { upsertManualProduct } from "@/lib/products/manual";
 import { generateTelegramPost, publishTelegramPost } from "./post-generation";
 import { t, type Lang, type MessageKey } from "./i18n";
 import { TELEGRAM_POST_STYLES } from "@/lib/constants";
-import type { PostEditField } from "./session";
+import type { PostDraft, PostEditField } from "./session";
 import type { TgMessage } from "./types";
 import type { Product, TelegramPost, TelegramPostStyle } from "@/types";
+
+// Recognized as "skip this optional field" whether typed or tapped — the
+// spec explicitly requires free-typed synonyms to work the same as the
+// Skip/Not applicable buttons (color, size, delivery details).
+const SKIP_TOKENS = new Set(["/skip", "yo'q", "yoq", "yo`q", "kerak emas", "not applicable", "n/a", "нет", "не нужно"]);
+function isSkipToken(text: string): boolean {
+  return SKIP_TOKENS.has(text.trim().toLowerCase());
+}
 
 async function getSellerShop(db: SupabaseClient, telegramUserId: number) {
   const { data } = await db.from("shops").select("*").eq("telegram_owner_id", telegramUserId).maybeSingle();
@@ -105,6 +113,57 @@ async function askContact(db: SupabaseClient, chatId: number, telegramUserId: nu
   await sendMessage(chatId, t(lang, "composer.askContact"));
 }
 
+/**
+ * "/back" support for the text-driven composer steps — returns to the
+ * previous question, re-prompting for it (per spec: unsupported steps
+ * should never break the state machine, they just don't handle /back).
+ */
+async function handleComposerBack(
+  db: SupabaseClient,
+  chatId: number,
+  telegramUserId: number,
+  lang: Lang,
+  state: string,
+  draft: PostDraft
+): Promise<boolean> {
+  if (state === "awaiting_post_name") {
+    await setSession(db, telegramUserId, { state: "awaiting_post_image", data: { postDraft: draft } });
+    await sendMessage(chatId, t(lang, "composer.askImage"));
+    return true;
+  }
+  if (state === "awaiting_post_color") {
+    await setSession(db, telegramUserId, { state: "awaiting_post_name", data: { postDraft: draft } });
+    await sendMessage(chatId, t(lang, "composer.askName"));
+    return true;
+  }
+  if (state === "awaiting_post_size") {
+    await setSession(db, telegramUserId, { state: "awaiting_post_color", data: { postDraft: draft } });
+    await askColor(chatId, lang);
+    return true;
+  }
+  if (state === "awaiting_post_price") {
+    await setSession(db, telegramUserId, { state: "awaiting_post_size", data: { postDraft: draft } });
+    await askSize(chatId, lang);
+    return true;
+  }
+  if (state === "awaiting_post_delivery_details") {
+    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: draft } });
+    await askDeliveryYesNo(chatId, lang);
+    return true;
+  }
+  if (state === "awaiting_post_contact") {
+    if (draft.deliveryAvailable) {
+      await setSession(db, telegramUserId, { state: "awaiting_post_delivery_details", data: { postDraft: draft } });
+      await sendMessage(chatId, t(lang, "composer.askDeliveryDetails"));
+    } else {
+      await setSession(db, telegramUserId, { state: "idle", data: { postDraft: draft } });
+      await askDeliveryYesNo(chatId, lang);
+    }
+    return true;
+  }
+  return false;
+}
+
 /** Handles text replies during the composer flow. Returns true if consumed. */
 export async function handleComposerText(db: SupabaseClient, message: TgMessage, lang: Lang): Promise<boolean> {
   const telegramUserId = message.from?.id;
@@ -115,13 +174,29 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
   const text = message.text.trim();
   const draft = session.data.postDraft ?? {};
 
-  if (session.state === "awaiting_post_image" && text === "/skip") {
-    await setSession(db, telegramUserId, { state: "awaiting_post_name", data: { postDraft: draft } });
-    await sendMessage(chatId, t(lang, "composer.askName"));
-    return true;
+  // /back is conversation-aware, not a global command — only intercept it
+  // while an active composer step is in progress, and only for steps where
+  // going back is well-defined (see handleComposerBack).
+  if (text === "/back" && session.state.startsWith("awaiting_post_")) {
+    if (await handleComposerBack(db, chatId, telegramUserId, lang, session.state, draft)) return true;
+  }
+
+  if (session.state === "awaiting_post_image") {
+    if (isSkipToken(text)) {
+      await setSession(db, telegramUserId, { state: "awaiting_post_name", data: { postDraft: draft } });
+      await sendMessage(chatId, t(lang, "composer.askName"));
+      return true;
+    }
+    return false; // not a skip and not a photo — let the fallback explain what to do
   }
 
   if (session.state === "awaiting_post_name") {
+    // Name is required — /skip (and its synonyms) must not be accepted as
+    // "no name", and must not be taken literally as the product's name.
+    if (isSkipToken(text)) {
+      await sendMessage(chatId, t(lang, "composer.nameRequired"));
+      return true;
+    }
     if (text.length < 2) {
       await sendMessage(chatId, t(lang, "connect.nameTooShort"));
       return true;
@@ -132,12 +207,22 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
   }
 
   if (session.state === "awaiting_post_color") {
+    if (isSkipToken(text)) {
+      await setSession(db, telegramUserId, { state: "awaiting_post_size", data: { postDraft: draft } });
+      await askSize(chatId, lang);
+      return true;
+    }
     await setSession(db, telegramUserId, { state: "awaiting_post_size", data: { postDraft: { ...draft, colors: [text] } } });
     await askSize(chatId, lang);
     return true;
   }
 
   if (session.state === "awaiting_post_size") {
+    if (isSkipToken(text)) {
+      await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: draft } });
+      await sendMessage(chatId, t(lang, "composer.askPrice"));
+      return true;
+    }
     const sizes = text.split(",").map((s) => s.trim()).filter(Boolean);
     await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: { ...draft, sizes } } });
     await sendMessage(chatId, t(lang, "composer.askPrice"));
@@ -145,6 +230,12 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
   }
 
   if (session.state === "awaiting_post_price") {
+    // Price is required — same rule as name: never accept skip, never
+    // invent it, always come from the seller's own text.
+    if (isSkipToken(text)) {
+      await sendMessage(chatId, t(lang, "composer.priceRequired"));
+      return true;
+    }
     const num = Number(text.replace(/[^\d]/g, ""));
     if (!num) {
       await sendMessage(chatId, t(lang, "composer.invalidPrice"));
@@ -156,6 +247,11 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
   }
 
   if (session.state === "awaiting_post_delivery_details") {
+    if (isSkipToken(text)) {
+      await setSession(db, telegramUserId, { state: "idle", data: { postDraft: draft } });
+      await askContact(db, chatId, telegramUserId, lang);
+      return true;
+    }
     await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, delivery: text } } });
     await askContact(db, chatId, telegramUserId, lang);
     return true;
@@ -449,7 +545,7 @@ export async function handlePostCallback(db: SupabaseClient, action: string, pos
       await sendMessage(chatId, t(lang, "composer.confirmPublish", channels[0].channel_title || channels[0].channel_username || "Channel"), {
         replyMarkup: inlineKeyboard([
           [
-            { text: t(lang, "composer.publishBtn"), callback_data: `post:sendto:${channels[0].id}` },
+            { text: t(lang, "composer.sendBtn"), callback_data: `post:sendto:${channels[0].id}` },
             { text: t(lang, "composer.backBtn"), callback_data: `post:back:${postId}` },
           ],
         ]),
@@ -537,5 +633,6 @@ async function doPublish(db: SupabaseClient, chatId: number, lang: Lang, postId:
   buttons.push([{ text: t(lang, "composer.createAnotherBtn"), callback_data: "post:createanother" }]);
 
   await clearSession(db, telegramUserId);
-  await sendMessage(chatId, t(lang, "composer.publishedSuccess"), { replyMarkup: inlineKeyboard(buttons) });
+  const channelLabel = channel?.channel_username ? `@${channel.channel_username}` : "—";
+  await sendMessage(chatId, t(lang, "composer.publishedSuccess", channelLabel), { replyMarkup: inlineKeyboard(buttons) });
 }

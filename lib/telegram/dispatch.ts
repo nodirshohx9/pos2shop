@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { answerCallbackQuery, sendMessage } from "./api";
-import { getLanguage, getSession } from "./session";
+import { clearSession, getLanguage, getSession } from "./session";
 import { t, type Lang } from "./i18n";
 import { startTimer } from "./perf";
 import { markUpdateSeen } from "./cache";
@@ -155,7 +155,16 @@ async function handlePrivateMessage(db: SupabaseClient, update: TgUpdate, timer:
     return;
   }
   if (text === "/cancel") {
-    await handleCancelCommand(db, chatId, telegramUserId, lang);
+    // /cancel always works, from any state — but the message is
+    // conversation-aware: cancelling an in-progress product post gets its
+    // own specific confirmation instead of the generic "Cancelled.".
+    const session = await getSession(db, telegramUserId);
+    if (session.state.startsWith("awaiting_post_")) {
+      await clearSession(db, telegramUserId);
+      await sendMessage(chatId, t(lang, "composer.cancelled"));
+    } else {
+      await handleCancelCommand(db, chatId, telegramUserId, lang);
+    }
     return timer.mark("handled (/cancel)");
   }
   if (text === "/myshops") {

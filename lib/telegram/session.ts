@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Lang } from "./i18n";
-import { languageCache } from "./cache";
+import { botSessionCache, type BotSessionCacheEntry } from "./cache";
 import { withTimeout } from "./with-timeout";
 import { timed } from "./perf";
 
@@ -75,18 +75,76 @@ export interface BotSession {
   data: BotSessionData;
 }
 
-export async function getSession(db: SupabaseClient, telegramUserId: number): Promise<BotSession> {
-  const { data } = await timed(
-    "db:getSession",
-    db.from("telegram_bot_sessions").select("state, data").eq("telegram_user_id", telegramUserId).maybeSingle()
+const DB_TIMEOUT_MS = 2500;
+/** Sentinel distinguishing "DB confirmed no row" from "DB too slow to answer". */
+const TIMED_OUT = Symbol("bot-session-lookup-timed-out");
+
+/**
+ * Loads the full telegram_bot_sessions row (state + data + language) in ONE
+ * query and populates the shared cache (lib/telegram/cache.ts) all three
+ * fields at once. getSession() and getLanguage() both call this — whichever
+ * runs first for a given update pays for a single DB round trip, and every
+ * other call site for the rest of that update (and for LANG_CACHE_MS
+ * afterward) reads the cache instead of touching the database again.
+ *
+ * The read is raced against a short timeout so a slow/unreachable database
+ * (misconfigured Supabase, network blip) can never make the bot hang —
+ * callers get a safe default instead. A timeout result is deliberately NOT
+ * cached, so the very next call retries the real DB rather than getting
+ * stuck on a stale guess.
+ */
+async function loadRow(db: SupabaseClient, telegramUserId: number): Promise<BotSessionCacheEntry> {
+  const cached = botSessionCache.get(telegramUserId);
+  if (cached) return cached;
+
+  const lookup = (async () => {
+    const { data, error } = await db
+      .from("telegram_bot_sessions")
+      .select("state, data, language")
+      .eq("telegram_user_id", telegramUserId)
+      .maybeSingle();
+    if (error) console.error("[telegram] session lookup failed:", error.message);
+    return data as { state?: string; data?: unknown; language?: string | null } | null;
+  })();
+
+  const result = await withTimeout(
+    timed("db:loadBotSession", lookup),
+    DB_TIMEOUT_MS,
+    TIMED_OUT as unknown as { state?: string; data?: unknown; language?: string | null } | null
   );
 
-  if (!data) return { state: "idle", data: {} };
-  return { state: data.state as BotState, data: (data.data as BotSessionData) ?? {} };
+  if (result === (TIMED_OUT as unknown)) {
+    return { state: "idle", data: {}, language: null };
+  }
+
+  const row: BotSessionCacheEntry = {
+    state: result?.state ?? "idle",
+    data: result?.data ?? {},
+    language: result?.language ?? null,
+  };
+  botSessionCache.set(telegramUserId, row);
+  return row;
+}
+
+export async function getSession(db: SupabaseClient, telegramUserId: number): Promise<BotSession> {
+  const row = await loadRow(db, telegramUserId);
+  return { state: row.state as BotState, data: (row.data as BotSessionData) ?? {} };
 }
 
 export async function setSession(db: SupabaseClient, telegramUserId: number, session: BotSession): Promise<void> {
-  await timed(
+  // Write-through immediately, so any other handler still processing this
+  // same update (or a later one, within the cache TTL) sees the new state
+  // with no extra DB round trip. Only merge into an existing cache entry —
+  // if the cache is cold we don't know the real `language`, and fabricating
+  // one here (e.g. defaulting to null) could wrongly make a later
+  // getLanguage() call think a returning seller has no language preference.
+  // The next getSession()/getLanguage() call will do one real, correct read.
+  const existing = botSessionCache.get(telegramUserId);
+  if (existing) {
+    botSessionCache.set(telegramUserId, { ...existing, state: session.state, data: session.data });
+  }
+
+  const { error } = await timed(
     "db:setSession",
     db.from("telegram_bot_sessions").upsert(
       {
@@ -98,60 +156,43 @@ export async function setSession(db: SupabaseClient, telegramUserId: number, ses
       { onConflict: "telegram_user_id" }
     )
   );
+  if (error) console.error("[telegram] failed to save session state:", error.message);
 }
 
 export async function clearSession(db: SupabaseClient, telegramUserId: number): Promise<void> {
   await setSession(db, telegramUserId, { state: "idle", data: {} });
 }
 
-const LANG_TIMEOUT_MS = 2500;
-/** Sentinel distinguishing "DB confirmed no preference" from "DB too slow to ask". */
-const TIMED_OUT = Symbol("lang-lookup-timed-out");
-
 /**
- * The seller's chosen bot language, served from an in-memory cache first
- * (see lib/telegram/cache.ts) so repeat /start and callback taps never hit
- * the database at all. On a cache miss, the DB read is raced against a
- * short timeout — a slow/misconfigured database must never make the bot
- * feel unresponsive; callers get a safe "uz" default instead of hanging.
+ * The seller's chosen bot language — see loadRow() above for the shared,
+ * single-query cache this and getSession() both draw from.
  *
  * Returns null only when the database was reachable and confirmed the
  * seller has never picked a language — that's the one case the caller
- * should show the language picker for.
+ * should show the language picker for. On a DB timeout, returns a safe
+ * "uz" default instead of hanging or wrongly re-triggering the picker.
  */
 export async function getLanguage(db: SupabaseClient, telegramUserId: number): Promise<Lang | null> {
-  const cached = languageCache.get(telegramUserId);
-  if (cached) return cached as Lang;
-
-  const lookup = (async () => {
-    const { data } = await db
-      .from("telegram_bot_sessions")
-      .select("language")
-      .eq("telegram_user_id", telegramUserId)
-      .maybeSingle();
-    return (data?.language as Lang | null) ?? null;
-  })();
-
-  const result = await withTimeout(timed("db:getLanguage", lookup), LANG_TIMEOUT_MS, TIMED_OUT as unknown as Lang | null);
-
-  if (result === (TIMED_OUT as unknown)) {
-    // Don't cache a timeout result — retry properly (fast, via cache-miss
-    // path) once the DB responds. Fall back to a sensible default so the
-    // bot still answers instantly.
-    return "uz";
+  const cached = botSessionCache.get(telegramUserId);
+  if (!cached) {
+    // Distinguish a genuine cold cache (worth a real DB read that might
+    // time out -> safe "uz" default) from a confirmed "no row" answer.
+    const row = await loadRow(db, telegramUserId);
+    return (row.language as Lang | null) ?? (botSessionCache.get(telegramUserId) ? null : "uz");
   }
-
-  if (result) languageCache.set(telegramUserId, result);
-  return result;
+  return cached.language as Lang | null;
 }
 
 export async function setLanguage(db: SupabaseClient, telegramUserId: number, lang: Lang): Promise<void> {
-  languageCache.set(telegramUserId, lang);
-  await timed(
+  const existing = botSessionCache.get(telegramUserId);
+  botSessionCache.set(telegramUserId, existing ? { ...existing, language: lang } : { state: "idle", data: {}, language: lang });
+
+  const { error } = await timed(
     "db:setLanguage",
     db.from("telegram_bot_sessions").upsert(
       { telegram_user_id: telegramUserId, language: lang, updated_at: new Date().toISOString() },
       { onConflict: "telegram_user_id" }
     )
   );
+  if (error) console.error("[telegram] failed to save language:", error.message);
 }
