@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { inlineKeyboard, sendMessage } from "./api";
 import { getSession, setSession, clearSession } from "./session";
-import { productAddedMessage } from "./product-format";
+import { productAddedMessage, missingFieldQuestion } from "./product-format";
 import type { TgMessage } from "./types";
 
 async function loadOwnedProduct(db: SupabaseClient, productId: string, telegramUserId: number) {
@@ -143,9 +143,18 @@ export async function handleProductFieldReply(db: SupabaseClient, message: TgMes
   }
 
   await db.from("products").update(update).eq("id", productId);
-  await clearSession(db, telegramUserId);
-
   const { data: updated } = await db.from("products").select("*").eq("id", productId).single();
+
+  // Chain straight into asking for the name if it's still the placeholder —
+  // covers the case where a channel post had an image but no usable caption
+  // (name AND price both missing), without asking two questions at once.
+  if (field === "price" && updated?.name === "Untitled product") {
+    await setSession(db, telegramUserId, { state: "awaiting_product_field", data: { productId, field: "name" } });
+    await sendMessage(chatId, `✅ Narx saqlandi.\n\n${missingFieldQuestion("name")}`);
+    return true;
+  }
+
+  await clearSession(db, telegramUserId);
   const { text, keyboard } = productAddedMessage(updated, owned.shopSlug);
   await sendMessage(chatId, `✅ Yangilandi.\n\n${text}`, { replyMarkup: keyboard });
   return true;

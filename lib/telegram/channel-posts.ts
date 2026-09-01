@@ -101,9 +101,18 @@ async function notifyProductResult(db: SupabaseClient, shopId: string, productId
   const warningLine = warnings.length ? `\n\n⚠️ ${warnings.join("\n")}` : "";
   const ownerId = await notifyOwner(db, shopId, `✅ Mahsulot qo'shildi\n\n${text}${warningLine}`, keyboard);
 
-  if (ownerId && product.price === null) {
+  if (!ownerId) return;
+
+  // Ask about one missing critical detail at a time. Price takes priority
+  // (matches the seller's usual next question to themselves); if a name
+  // also couldn't be determined, that's chained in after the price reply
+  // (see handleProductFieldReply in product-commands.ts).
+  if (product.price === null) {
     await setSession(db, ownerId, { state: "awaiting_product_field", data: { productId, field: "price" } });
     await sendMessage(ownerId, missingFieldQuestion("price"));
+  } else if (product.name === "Untitled product") {
+    await setSession(db, ownerId, { state: "awaiting_product_field", data: { productId, field: "name" } });
+    await sendMessage(ownerId, missingFieldQuestion("name"));
   }
 }
 
