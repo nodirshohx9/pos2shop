@@ -98,9 +98,15 @@ TELEGRAM_BOT_TOKEN                # optional — unset = mock mode (/dev/mock-bo
 TELEGRAM_BOT_USERNAME             # optional — shown in bot messages + homepage CTA
 TELEGRAM_WEBHOOK_SECRET           # optional — required once TELEGRAM_BOT_TOKEN is set
 
-AI_PROVIDER=mock                  # "mock" (default) or "anthropic"
+AI_PROVIDER=mock                  # "mock" (default) or "anthropic" — used for parsing channel-post captions
 ANTHROPIC_API_KEY                 # optional
 ANTHROPIC_MODEL=claude-sonnet-5   # optional
+
+# Website copy + Telegram caption/image generation (see §12) — these are dev
+# fallbacks; the persistent way to configure them is /dashboard/settings/ai.
+OPENAI_API_KEY                    # optional
+GEMINI_API_KEY                    # optional
+APP_ENCRYPTION_KEY                # required only to SAVE keys via /dashboard/settings/ai
 ```
 
 ---
@@ -325,6 +331,45 @@ send the bot `/link` to get a one-time code, then redeem it at
    locally" step, using the production URL instead of a tunnel).
 6. Re-run the Supabase migrations against your production project if it
    differs from the one you developed against.
+
+## 12. AI Product Generation (Website + Telegram Post)
+
+Two primary services, from one product entry:
+
+- **Website Generator** ([app/create/website](app/create/website)) — AI writes a
+  headline, description, features, and FAQ around your product facts (never
+  inventing price/material/warranty/delivery claims — see
+  [lib/ai/marketing-guardrails.ts](lib/ai/marketing-guardrails.ts)) and layers
+  it onto the existing public product page.
+- **Telegram Post Generator** ([app/create/telegram](app/create/telegram), and
+  the bot's "📢 Telegram Channel Post" flow) — a structured, validated caption
+  ([lib/ai/telegram-caption-generator.ts](lib/ai/telegram-caption-generator.ts))
+  in one of 6 styles (Premium/Minimal/Fashion/Electronics/Urgent Sale/Luxury)
+  plus a preview image, ready to send straight to a connected channel.
+
+**Preview images** ([lib/preview/render-card.tsx](lib/preview/render-card.tsx))
+use `next/og`'s `ImageResponse` (already bundled with Next.js — no extra
+native deps) to compose a 1080×1350 marketing card server-side, with zero AI
+required. This is always the fallback; an image AI provider (System B, see
+[lib/ai/image-provider.ts](lib/ai/image-provider.ts)) can be layered on top
+later without changing any call sites.
+
+**Configuring AI providers** — `/dashboard/settings/ai` (admin-only, same
+`profiles.is_admin` flag as `/admin`) lets you pick a text provider
+(OpenAI/Anthropic/Gemini/mock) and an image provider (OpenAI/Gemini/template
+renderer/mock) and save API keys. Keys are AES-256-GCM encrypted with
+`APP_ENCRYPTION_KEY` before being stored and are **never** sent back to any
+client — the UI only ever shows "Configured ✅". `.env.local` keys
+(`OPENAI_API_KEY`/`ANTHROPIC_API_KEY`/`GEMINI_API_KEY`) work too, for local
+dev, and are used whenever no database setting exists. With nothing
+configured anywhere, everything runs in mock mode: deterministic template
+copy for text, the template renderer for images — the app is fully
+functional with zero AI credentials.
+
+**Product library** — `/dashboard/products` and the bot's `/products`
+("🛍 My Products") both list saved products with **[🌐 Website] [📢 Telegram
+Post] [✏️ Edit] [🗑 Delete]**, so a product is entered once and reused for
+either or both outputs at any time.
 
 ---
 

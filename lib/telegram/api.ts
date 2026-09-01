@@ -30,6 +30,7 @@ export interface MockOutboxEntry {
   method: string;
   chatId?: number | string;
   text?: string;
+  photoUrl?: string;
   replyMarkup?: unknown;
 }
 
@@ -116,6 +117,29 @@ export async function sendMessage(
     parse_mode: options?.parseMode ?? "Markdown",
     reply_markup: options?.replyMarkup,
     disable_web_page_preview: true,
+  });
+}
+
+/**
+ * Sends a photo (by URL) with an optional caption — used to publish a
+ * generated Telegram post (preview image + caption) to a channel, and to
+ * preview it privately to the seller first.
+ */
+export async function sendPhoto(
+  chatId: number | string,
+  photoUrl: string,
+  options?: { caption?: string; replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: "Markdown" | "HTML" }
+) {
+  if (!isTelegramConfigured()) {
+    mockOutbox.push({ method: "sendPhoto", chatId, photoUrl, text: options?.caption, replyMarkup: options?.replyMarkup });
+    return { message_id: mockMessageIdCounter++, chat: { id: chatId }, date: Date.now() / 1000 };
+  }
+  return callTelegram("sendPhoto", {
+    chat_id: chatId,
+    photo: photoUrl,
+    caption: options?.caption,
+    parse_mode: options?.parseMode ?? "Markdown",
+    reply_markup: options?.replyMarkup,
   });
 }
 

@@ -16,7 +16,17 @@ export function ProductRowActions({ product }: { product: Product }) {
     <div className="flex flex-wrap items-center gap-2">
       <Link href={`/dashboard/products/${product.id}/edit`}>
         <Button size="sm" variant="outline">
-          Edit
+          🌐 Website
+        </Button>
+      </Link>
+      <Link href={`/dashboard/products/${product.id}/telegram`}>
+        <Button size="sm" variant="outline">
+          📢 Telegram Post
+        </Button>
+      </Link>
+      <Link href={`/dashboard/products/${product.id}/edit`}>
+        <Button size="sm" variant="outline">
+          ✏️ Edit
         </Button>
       </Link>
       <Button
@@ -61,7 +71,7 @@ export function ProductRowActions({ product }: { product: Product }) {
         </Button>
       ) : (
         <Button size="sm" variant="ghost" onClick={() => setConfirmingDelete(true)}>
-          Delete
+          🗑 Delete
         </Button>
       )}
     </div>

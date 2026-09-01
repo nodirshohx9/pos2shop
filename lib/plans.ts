@@ -26,7 +26,7 @@ export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
     branding: false,
     aiDescriptions: true,
     analytics: "basic",
-    themes: ["minimal", "fashion", "premium", "electronics", "universal"],
+    themes: ["minimal", "fashion", "premium", "electronics", "beauty", "universal"],
     customDomain: false,
   },
   business: {
@@ -35,7 +35,7 @@ export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
     branding: false,
     aiDescriptions: true,
     analytics: "advanced",
-    themes: ["minimal", "fashion", "premium", "electronics", "universal"],
+    themes: ["minimal", "fashion", "premium", "electronics", "beauty", "universal"],
     customDomain: true,
   },
 };

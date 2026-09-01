@@ -1,13 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getFileUrl, sendMessage } from "./api";
+import { sendMessage } from "./api";
 import { getLanguage, setSession } from "./session";
+import { resolveMessagePhotoUrl } from "./photo-utils";
 import { ingestTelegramPost } from "@/lib/products/ingest";
 import { productAddedMessage, missingFieldQuestion } from "./product-format";
 import { t, type Lang } from "./i18n";
 import { channelShopCache, shopBasicsCache, invalidateChannelShop, type ShopBasics } from "./cache";
 import { timed, startTimer } from "./perf";
 import { wouldUseRealAi } from "@/lib/ai";
-import type { TgMessage, TgPhotoSize } from "./types";
+import type { TgMessage } from "./types";
 import type { Plan } from "@/types";
 
 interface ShopChannel {
@@ -90,25 +91,9 @@ async function tryHandleConnectCommand(db: SupabaseClient, message: TgMessage): 
   return true;
 }
 
-/**
- * Picks a reasonably sized image for the storefront (Telegram's `photo`
- * array is sorted smallest-to-largest). The absolute largest variant is
- * frequently 1280px+ and not worth the extra download/CDN weight for a
- * product thumbnail/gallery — the second-largest (~800px on most uploads)
- * is plenty, with the largest kept as a fallback for small photos.
- */
-function pickPhotoSize(sizes: TgPhotoSize[]): TgPhotoSize {
-  return sizes.length >= 2 ? sizes[sizes.length - 2] : sizes[sizes.length - 1];
-}
-
 async function resolveImageUrls(message: TgMessage): Promise<string[]> {
-  if (!message.photo || message.photo.length === 0) return [];
-  const chosen = pickPhotoSize(message.photo);
-  try {
-    return [await getFileUrl(chosen.file_id)];
-  } catch {
-    return [];
-  }
+  const url = await resolveMessagePhotoUrl(message);
+  return url ? [url] : [];
 }
 
 /** Resolves the shop's Telegram owner + their chosen bot language in one place. */

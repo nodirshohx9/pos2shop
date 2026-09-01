@@ -14,11 +14,12 @@ export async function sendLanguagePicker(chatId: number, lang: Lang = "uz") {
 export function mainMenuKeyboard(lang: Lang) {
   return inlineKeyboard([
     [{ text: t(lang, "menu.btn.createWebsite"), callback_data: "menu:create_website" }],
+    [{ text: t(lang, "menu.btn.telegramPost"), callback_data: "menu:telegram_post" }],
     [{ text: t(lang, "menu.btn.connectChannel"), callback_data: "menu:connect_channel" }],
-    [{ text: t(lang, "menu.btn.myShops"), callback_data: "menu:my_shops" }],
+    [{ text: t(lang, "menu.btn.myProducts"), callback_data: "menu:my_products" }],
     [
+      { text: t(lang, "menu.btn.settings"), callback_data: "menu:settings" },
       { text: t(lang, "menu.btn.help"), callback_data: "menu:help" },
-      { text: t(lang, "menu.btn.language"), callback_data: "menu:language" },
     ],
   ]);
 }
@@ -52,6 +53,6 @@ export async function handleCancelCommand(db: SupabaseClient, chatId: number, te
 export async function handleCreateWebsiteCallback(chatId: number, lang: Lang) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
   await sendMessage(chatId, t(lang, "menu.createWebsite.text"), {
-    replyMarkup: inlineKeyboard([[{ text: t(lang, "menu.createWebsite.btn"), url: `${appUrl}/onboarding/create` }]]),
+    replyMarkup: inlineKeyboard([[{ text: t(lang, "menu.createWebsite.btn"), url: `${appUrl}/create/website` }]]),
   });
 }

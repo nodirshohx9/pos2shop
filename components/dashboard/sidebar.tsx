@@ -12,12 +12,14 @@ import {
   Send,
   ExternalLink,
   LogOut,
+  Sparkles,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 
 const NAV = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+  { href: "/create/website", label: "Create Product", icon: Sparkles },
   { href: "/dashboard/products", label: "Products", icon: Package },
   { href: "/dashboard/orders", label: "Orders", icon: MessageSquareText },
   { href: "/dashboard/analytics", label: "Analytics", icon: BarChart3 },

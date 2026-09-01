@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { getProductBySlug, getShopBySlug } from "@/lib/shop-data";
+import { getGeneratedWebsite, getProductBySlug, getShopBySlug } from "@/lib/shop-data";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { trackEvent } from "@/lib/analytics";
 import { ShopHeader } from "@/components/store/shop-header";
@@ -25,6 +25,8 @@ export default async function ProductPage({
 
   trackEvent(createAdminClient(), { shopId: shop.id, productId: product.id, eventType: "product_view" }).catch(() => {});
 
+  const website = await getGeneratedWebsite(product.id);
+
   const t = getTheme(shop.theme);
   const hasDiscount = product.old_price && product.old_price > (product.price ?? 0);
   const contact = product.seller_contact || shop.telegram_username || shop.order_url;
@@ -42,8 +44,9 @@ export default async function ProductPage({
 
           <div className="flex flex-col gap-5">
             <div>
-              <h1 className="text-2xl font-semibold">{product.name}</h1>
-              {product.category && <p className="mt-1 text-sm text-neutral-400">{product.category}</p>}
+              <h1 className="text-2xl font-semibold">{website?.headline || product.name}</h1>
+              {website?.tagline && <p className="mt-1 text-sm text-neutral-400">{website.tagline}</p>}
+              {!website?.tagline && product.category && <p className="mt-1 text-sm text-neutral-400">{product.category}</p>}
             </div>
 
             <div className="flex items-baseline gap-3">
@@ -55,7 +58,22 @@ export default async function ProductPage({
               <span className="w-fit rounded-full bg-neutral-900/10 px-3 py-1 text-xs font-medium">Tugagan</span>
             )}
 
-            {product.description && <p className="whitespace-pre-line text-sm leading-relaxed text-neutral-500">{product.description}</p>}
+            {(website?.description || product.description) && (
+              <p className="whitespace-pre-line text-sm leading-relaxed text-neutral-500">
+                {website?.description || product.description}
+              </p>
+            )}
+
+            {website && website.features.length > 0 && (
+              <ul className="flex flex-col gap-1.5 text-sm">
+                {website.features.map((f, i) => (
+                  <li key={i} className="flex items-start gap-2">
+                    <span className={t.accentText}>✓</span>
+                    <span>{f}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
 
             {product.sizes.length > 0 && (
               <div>
@@ -83,10 +101,8 @@ export default async function ProductPage({
               </div>
             )}
 
-            {product.delivery_info && (
-              <div className="rounded-lg bg-neutral-500/5 p-3 text-sm">
-                🚚 {product.delivery_info}
-              </div>
+            {(website?.delivery_section || product.delivery_info) && (
+              <div className="rounded-lg bg-neutral-500/5 p-3 text-sm">🚚 {website?.delivery_section || product.delivery_info}</div>
             )}
 
             <OrderButton
@@ -94,10 +110,24 @@ export default async function ProductPage({
               productId={product.id}
               contactOrUrl={contact}
               className={t.button}
-              label={shop.order_url ? "Buyurtma berish" : "Telegram orqali buyurtma"}
+              label={product.cta_text || website?.cta_text || (shop.order_url ? "Buyurtma berish" : "Telegram orqali buyurtma")}
             />
           </div>
         </div>
+
+        {website && website.faq.length > 0 && (
+          <div className="mt-12 max-w-2xl">
+            <h2 className="mb-4 text-lg font-semibold">FAQ</h2>
+            <div className="flex flex-col gap-4">
+              {website.faq.map((f, i) => (
+                <div key={i}>
+                  <p className="text-sm font-medium">{f.question}</p>
+                  <p className="mt-1 text-sm text-neutral-500">{f.answer}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

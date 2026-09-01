@@ -3,7 +3,12 @@
 
 export type Plan = "free" | "pro" | "business";
 
-export type ShopTheme = "minimal" | "fashion" | "premium" | "electronics" | "universal";
+export type ShopTheme = "minimal" | "fashion" | "premium" | "electronics" | "beauty" | "universal";
+
+/** Shared across the Telegram post caption AND its preview image — one style drives both. */
+export type TelegramPostStyle = "premium" | "minimal" | "fashion" | "electronics" | "urgent_sale" | "luxury";
+
+export type TelegramPostStatus = "draft" | "generating" | "ready" | "published" | "failed";
 
 export type ProductStatus = "published" | "hidden" | "draft";
 export type StockStatus = "in_stock" | "out_of_stock";
@@ -77,6 +82,9 @@ export interface Product {
   colors: string[];
   delivery_info: string | null;
   seller_contact: string | null;
+  brand_name: string | null;
+  payment_info: string | null;
+  cta_text: string | null;
   status: ProductStatus;
   stock_status: StockStatus;
   source: ProductSource;
@@ -85,6 +93,67 @@ export interface Product {
   updated_at: string;
   product_images?: ProductImage[];
   product_variants?: ProductVariant[];
+}
+
+export interface GeneratedWebsite {
+  id: string;
+  product_id: string;
+  template: ShopTheme;
+  headline: string | null;
+  tagline: string | null;
+  description: string | null;
+  features: string[];
+  faq: { question: string; answer: string }[];
+  delivery_section: string | null;
+  cta_text: string | null;
+  status: "draft" | "ready";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TelegramPost {
+  id: string;
+  product_id: string;
+  shop_id: string;
+  channel_id: string | null;
+  style: TelegramPostStyle;
+  language: "uz" | "ru" | "en";
+  headline: string | null;
+  caption: string;
+  hashtags: string[];
+  preview_image_url: string | null;
+  telegram_message_id: number | null;
+  status: TelegramPostStatus;
+  error: string | null;
+  created_at: string;
+  published_at: string | null;
+}
+
+export type TextAiProvider = "mock" | "openai" | "anthropic" | "gemini";
+export type ImageAiProvider = "mock" | "template" | "openai" | "gemini";
+
+export interface AiProviderSettings {
+  text_provider: TextAiProvider;
+  text_api_key_encrypted: string | null;
+  image_provider: ImageAiProvider;
+  image_api_key_encrypted: string | null;
+  updated_at: string;
+}
+
+export type GenerationJobType = "website" | "telegram_caption" | "telegram_image";
+export type GenerationJobStatus = "pending" | "running" | "ready" | "failed";
+
+export interface GenerationJob {
+  id: string;
+  product_id: string | null;
+  job_type: GenerationJobType;
+  status: GenerationJobStatus;
+  provider: string | null;
+  input: unknown;
+  output: unknown;
+  error: string | null;
+  created_at: string;
+  completed_at: string | null;
 }
 
 export interface TelegramMessageRow {

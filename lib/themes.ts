@@ -110,6 +110,23 @@ export const THEME_TOKENS: Record<ShopTheme, ThemeTokens> = {
     buttonOutline: "border border-indigo-600 text-indigo-600 hover:bg-indigo-50",
     accentText: "text-indigo-600",
   },
+  beauty: {
+    page: "bg-rose-50 text-neutral-900",
+    font: "font-sans",
+    header: "bg-white border-b border-rose-100",
+    headerTitle: "text-xl font-semibold tracking-tight text-rose-950",
+    headerSubtitle: "text-sm text-rose-400",
+    section: "bg-rose-50",
+    card: "bg-white border border-rose-100 hover:shadow-md transition-shadow",
+    cardImage: "bg-rose-100",
+    cardTitle: "text-sm font-medium text-neutral-900",
+    price: "text-base font-semibold text-rose-500",
+    oldPrice: "text-xs text-neutral-400 line-through",
+    badge: "bg-rose-400 text-white",
+    button: "bg-rose-400 text-white hover:bg-rose-500",
+    buttonOutline: "border border-rose-400 text-rose-500 hover:bg-rose-50",
+    accentText: "text-rose-500",
+  },
 };
 
 export function getTheme(theme: string | null | undefined): ThemeTokens {

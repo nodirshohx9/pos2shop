@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
-import type { Product, ProductImage, Shop } from "@/types";
+import type { GeneratedWebsite, Product, ProductImage, Shop } from "@/types";
 
 /**
  * Memoized per-request shop lookup, so both a route's layout and page can
@@ -58,4 +58,11 @@ export async function getShopCategories(shopId: string): Promise<string[]> {
 
 export function pickProductImages(product: Product): ProductImage[] {
   return product.product_images ?? [];
+}
+
+/** AI-generated website copy layered on top of the plain product fields, if any was generated. */
+export async function getGeneratedWebsite(productId: string): Promise<GeneratedWebsite | null> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("generated_websites").select("*").eq("product_id", productId).maybeSingle();
+  return data as GeneratedWebsite | null;
 }

@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Post2Shop — Sell on Telegram. Your website updates itself.",
+  title: "Post2Shop — Turn one product into a website or a premium Telegram post.",
   description:
-    "Post2Shop turns your Telegram sales channel into an automatically updated online store.",
+    "Upload a photo, add the product details, and let AI prepare a professional product page and/or a premium Telegram channel post.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -36,24 +36,39 @@ const MESSAGES = {
 
   // --- main menu (menu.ts) ---
   "menu.welcome": {
-    uz: "👋 *Post2Shop*ga xush kelibsiz!\n\nTelegram kanalingizdagi postlarni avtomatik onlayn do'konga aylantiring.\n\nNima qilmoqchisiz?",
-    ru: "👋 Добро пожаловать в *Post2Shop*!\n\nПревратите посты вашего Telegram-канала в автоматически обновляемый интернет-магазин.\n\nЧто хотите сделать?",
-    en: "👋 Welcome to *Post2Shop*!\n\nTurn your Telegram channel posts into an automatically updated online store.\n\nWhat do you want to do?",
+    uz: "👋 *Post2Shop*ga xush kelibsiz!\n\nBitta mahsulotni professional veb-sahifaga yoki premium Telegram postiga aylantiring.\n\nNimani yaratmoqchisiz?",
+    ru: "👋 Добро пожаловать в *Post2Shop*!\n\nПревратите один товар в профессиональный сайт или премиальный пост в Telegram.\n\nЧто хотите создать?",
+    en: "👋 Welcome to *Post2Shop*!\n\nTurn one product into a professional website or a premium Telegram post.\n\nWhat do you want to create?",
   },
   "menu.btn.createWebsite": {
-    uz: "🛍 Do'kon (veb-sayt) yaratish",
-    ru: "🛍 Создать магазин (сайт)",
-    en: "🛍 Create a website",
+    uz: "🌐 Mahsulot veb-sayti",
+    ru: "🌐 Веб-сайт товара",
+    en: "🌐 Product Website",
+  },
+  "menu.btn.telegramPost": {
+    uz: "📢 Telegram post yaratish",
+    ru: "📢 Создать пост в Telegram",
+    en: "📢 Telegram Channel Post",
   },
   "menu.btn.connectChannel": {
-    uz: "📢 Telegram kanalimni ulash",
-    ru: "📢 Подключить мой канал",
-    en: "📢 Connect my Telegram channel",
+    uz: "🔗 Kanalimni ulash",
+    ru: "🔗 Подключить мой канал",
+    en: "🔗 Connect My Channel",
   },
   "menu.btn.myShops": {
     uz: "⚙️ Do'konlarim",
     ru: "⚙️ Мои магазины",
     en: "⚙️ My shops",
+  },
+  "menu.btn.myProducts": {
+    uz: "🛍 Mahsulotlarim",
+    ru: "🛍 Мои товары",
+    en: "🛍 My Products",
+  },
+  "menu.btn.settings": {
+    uz: "⚙️ Sozlamalar",
+    ru: "⚙️ Настройки",
+    en: "⚙️ Settings",
   },
   "menu.btn.help": {
     uz: "❓ Yordam",
@@ -76,14 +91,14 @@ const MESSAGES = {
     en: "Cancelled.",
   },
   "menu.createWebsite.text": {
-    uz: "Do'koningizni yarating va sozlang — nomi, slug, kategoriya va vizual tema.",
-    ru: "Создайте и настройте свой магазин — название, адрес (slug), категория и оформление.",
-    en: "Create and customize your online shop — name, slug, category, and visual theme.",
+    uz: "Mahsulot veb-saytingizni shu yerda yarating:",
+    ru: "Создайте сайт для товара здесь:",
+    en: "Create your product website here:",
   },
   "menu.createWebsite.btn": {
-    uz: "🌐 Website Builder'ni ochish",
-    ru: "🌐 Открыть конструктор сайта",
-    en: "🌐 Open Website Builder",
+    uz: "🌐 Website Generator'ni ochish",
+    ru: "🌐 Открыть генератор сайта",
+    en: "🌐 Open Website Generator",
   },
   "menu.idleHint": {
     uz: "Menyuni ko'rish uchun /start yozing.",
@@ -372,6 +387,116 @@ const MESSAGES = {
       `🔑 Одноразовый код для панели управления: \`${code}\`\n\nПерейдите на ${url}/onboarding/link, войдите (или зарегистрируйтесь) и введите этот код. Код действует 15 минут.\n\nПримечание: панель управления не обязательна для повседневных задач (добавление/редактирование товаров).`,
     en: (code: string, url: string) =>
       `🔑 One-time dashboard code: \`${code}\`\n\nGo to ${url}/onboarding/link, log in (or sign up), and enter this code. It's valid for 15 minutes.\n\nNote: the dashboard is optional — not required for everyday tasks (adding/editing products).`,
+  },
+
+  // --- Telegram post composer (post-composer.ts) ---
+  "composer.askImage": {
+    uz: "1/4. Mahsulot rasmini yuboring.\n\n(Rasmsiz davom etish uchun /skip yozing.)",
+    ru: "1/4. Отправьте фото товара.\n\n(Чтобы продолжить без фото, напишите /skip.)",
+    en: "1/4. Send the product image.\n\n(Type /skip to continue without one.)",
+  },
+  "composer.askName": {
+    uz: "2/4. Mahsulot nomi?",
+    ru: "2/4. Название товара?",
+    en: "2/4. Product name?",
+  },
+  "composer.askPrice": {
+    uz: "3/4. Narxi? (faqat raqam, masalan: 750000)",
+    ru: "3/4. Цена? (только число, например: 750000)",
+    en: "3/4. Price? (numbers only, e.g. 750000)",
+  },
+  "composer.askInfo": {
+    uz: "4/4. Qisqacha ma'lumot qo'shing (tavsif, o'lchamlar, yetkazib berish, kontakt).\n\n(O'tkazib yuborish uchun /skip yozing.)",
+    ru: "4/4. Добавьте краткую информацию (описание, размеры, доставка, контакт).\n\n(Чтобы пропустить, напишите /skip.)",
+    en: "4/4. Add short product information (description, sizes, delivery, contact).\n\n(Type /skip to skip.)",
+  },
+  "composer.chooseStyle": {
+    uz: "Uslubni tanlang:",
+    ru: "Выберите стиль:",
+    en: "Choose a style:",
+  },
+  "composer.generating": {
+    uz: "✨ Premium post tayyorlanmoqda...",
+    ru: "✨ Готовлю премиальный пост...",
+    en: "✨ Generating your premium post...",
+  },
+  "composer.sendToChannelBtn": { uz: "✅ Kanalga yuborish", ru: "✅ Отправить в канал", en: "✅ Send to Channel" },
+  "composer.editBtn": { uz: "✏️ Tahrirlash", ru: "✏️ Изменить", en: "✏️ Edit" },
+  "composer.regenerateBtn": { uz: "🔄 Qayta yaratish", ru: "🔄 Сгенерировать заново", en: "🔄 Regenerate" },
+  "composer.changeStyleBtn": { uz: "🎨 Uslubni almashtirish", ru: "🎨 Сменить стиль", en: "🎨 Change Style" },
+  "composer.cancelBtn": { uz: "❌ Bekor qilish", ru: "❌ Отмена", en: "❌ Cancel" },
+  "composer.editWhat": {
+    uz: "Nimani tahrirlaymiz?",
+    ru: "Что изменить?",
+    en: "What would you like to edit?",
+  },
+  "composer.whichChannel": {
+    uz: "Qaysi kanalga yuboraman?",
+    ru: "В какой канал опубликовать?",
+    en: "Where should I publish?",
+  },
+  "composer.noChannel": {
+    uz: "Sizda ulangan kanal yo'q. Avval \"🔗 Kanalimni ulash\" orqali kanal ulang.",
+    ru: "У вас нет подключённого канала. Сначала подключите канал через \"🔗 Подключить мой канал\".",
+    en: "You don't have a connected channel yet. Connect one first via \"🔗 Connect My Channel\".",
+  },
+  "composer.publishing": {
+    uz: "📤 Kanalga joylanmoqda...",
+    ru: "📤 Публикую в канал...",
+    en: "📤 Publishing to channel...",
+  },
+  "composer.publishedSuccess": {
+    uz: "✅ Muvaffaqiyatli joylandi",
+    ru: "✅ Успешно опубликовано",
+    en: "✅ Published successfully",
+  },
+  "composer.publishFailed": {
+    uz: (reason: string) => `⚠️ Joylab bo'lmadi: ${reason}`,
+    ru: (reason: string) => `⚠️ Не удалось опубликовать: ${reason}`,
+    en: (reason: string) => `⚠️ Couldn't publish: ${reason}`,
+  },
+  "composer.viewPostBtn": { uz: "👁 Postni ko'rish", ru: "👁 Смотреть пост", en: "👁 View Post" },
+  "composer.createAnotherBtn": { uz: "➕ Yana yaratish", ru: "➕ Создать ещё", en: "➕ Create Another" },
+  "composer.cancelled": {
+    uz: "Bekor qilindi. Boshqatdan boshlash uchun menyudan \"📢 Telegram post yaratish\"ni tanlang.",
+    ru: "Отменено. Чтобы начать заново, выберите в меню \"📢 Создать пост в Telegram\".",
+    en: "Cancelled. Pick \"📢 Telegram Channel Post\" from the menu to start again.",
+  },
+  "composer.invalidPrice": {
+    uz: "Iltimos, faqat raqam kiriting (masalan: 750000).",
+    ru: "Пожалуйста, введите только число (например: 750000).",
+    en: "Please enter numbers only (e.g. 750000).",
+  },
+
+  // --- product library (My Products) ---
+  "library.websiteBtn": { uz: "🌐 Veb-sayt", ru: "🌐 Сайт", en: "🌐 Website" },
+  "library.telegramBtn": { uz: "📢 Telegram post", ru: "📢 Пост в Telegram", en: "📢 Telegram Post" },
+  "library.deleteBtn": { uz: "🗑 O'chirish", ru: "🗑 Удалить", en: "🗑 Delete" },
+  "library.confirmDeleteBtn": { uz: "🗑 Ha, o'chirish", ru: "🗑 Да, удалить", en: "🗑 Yes, delete" },
+  "library.confirmDelete": {
+    uz: "Rostdan ham o'chirilsinmi? Bu amalni ortga qaytarib bo'lmaydi.",
+    ru: "Точно удалить? Это действие необратимо.",
+    en: "Delete this product? This can't be undone.",
+  },
+  "library.deleted": {
+    uz: "🗑 Mahsulot o'chirildi.",
+    ru: "🗑 Товар удалён.",
+    en: "🗑 Product deleted.",
+  },
+  "library.none": {
+    uz: "Sizda hali saqlangan mahsulot yo'q. \"🌐 Mahsulot veb-sayti\" yoki \"📢 Telegram post yaratish\" orqali birinchisini yarating.",
+    ru: "У вас пока нет сохранённых товаров. Создайте первый через \"🌐 Веб-сайт товара\" или \"📢 Создать пост в Telegram\".",
+    en: "You don't have any saved products yet. Create your first one via \"🌐 Product Website\" or \"📢 Telegram Channel Post\".",
+  },
+  "library.generatingWebsite": {
+    uz: "✨ Veb-sayt tayyorlanmoqda...",
+    ru: "✨ Готовлю сайт...",
+    en: "✨ Generating your website...",
+  },
+  "library.websiteReady": {
+    uz: (url: string) => `✅ Veb-sayt tayyor!\n\n${url}`,
+    ru: (url: string) => `✅ Сайт готов!\n\n${url}`,
+    en: (url: string) => `✅ Website ready!\n\n${url}`,
   },
 } as const satisfies Record<string, Dict>;
 

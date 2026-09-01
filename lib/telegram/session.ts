@@ -17,7 +17,24 @@ export type BotState =
   | "awaiting_channel_shop_slug"
   | "awaiting_channel_forward"
   | "awaiting_product_field"
-  | "awaiting_import_confirmation";
+  | "awaiting_import_confirmation"
+  // Telegram post composer (bot-native "one product -> premium post" flow)
+  | "awaiting_post_image"
+  | "awaiting_post_name"
+  | "awaiting_post_price"
+  | "awaiting_post_info"
+  | "awaiting_post_edit_field";
+
+export interface PostDraft {
+  imageUrl?: string;
+  name?: string;
+  price?: number;
+  oldPrice?: number;
+  description?: string;
+  productId?: string;
+  telegramPostId?: string;
+  editField?: "name" | "price" | "description";
+}
 
 export interface BotSessionData {
   // channel-connect flow
@@ -35,6 +52,8 @@ export interface BotSessionData {
     caption: string;
     imageUrls: string[];
   };
+  // Telegram post composer draft (image -> name -> price -> info -> style)
+  postDraft?: PostDraft;
 }
 
 export interface BotSession {
