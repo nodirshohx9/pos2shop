@@ -121,7 +121,23 @@ APP_ENCRYPTION_KEY                # required only to SAVE keys via /dashboard/se
    - [`supabase/migrations/0002_storage.sql`](supabase/migrations/0002_storage.sql) — the public `shop-logos` bucket + policies.
 4. Authentication → Providers → Email: for local testing, turn **off**
    "Confirm email" so signup logs you in immediately.
-5. (Optional, for the admin panel) After creating your dashboard account:
+5. (Optional) **Google sign-in** — `/login` has a "Google orqali davom etish"
+   button already wired up; to make it work:
+   1. [Google Cloud Console](https://console.cloud.google.com/apis/credentials) →
+      create an OAuth 2.0 Client ID (type: Web application).
+   2. Authorized redirect URI: `https://<your-project-ref>.supabase.co/auth/v1/callback`
+      (Supabase shows you this exact URL on the provider settings page below).
+   3. Supabase Dashboard → Authentication → Providers → **Google** → paste the
+      Client ID and Client Secret → Save.
+   4. Supabase Dashboard → Authentication → URL Configuration → add your app's
+      origin(s) to **Redirect URLs** (e.g. `http://localhost:3000/auth/callback`
+      for local dev, and your production URL's `/auth/callback` once deployed).
+
+   The app-side callback route is [app/auth/callback/route.ts](app/auth/callback/route.ts) —
+   nothing else to configure on the Post2Shop side. Until Google is enabled in
+   Supabase, clicking the button just shows an error from Supabase; email/password
+   sign-in is unaffected either way.
+6. (Optional, for the admin panel) After creating your dashboard account:
    ```sql
    update public.profiles set is_admin = true where email = 'you@example.com';
    ```
