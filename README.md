@@ -162,7 +162,57 @@ conversation).
 Both dev routes hard-check `NODE_ENV !== "production"` and refuse to run
 otherwise.
 
-## 8. Connecting a real Telegram bot
+## 8. Performance
+
+The bot is designed so simple commands never wait on anything slow:
+
+- **Timing logs.** Every update logs its own stage timings —
+  `[telegram#N] update <id> (<kind>): <stage> +Xms` — from the webhook route
+  down through language resolution, DB calls, and the final `sendMessage`.
+  Set `TELEGRAM_DISABLE_TIMING_LOGS=1` to turn them off.
+- **In-memory caching** ([lib/telegram/cache.ts](lib/telegram/cache.ts)) —
+  language preference, channel→shop mapping, and shop plan/slug/owner are
+  cached with short TTLs, so repeat `/start`/`/help`/button taps from the
+  same seller don't touch the database at all.
+- **A hard timeout on the one remaining hot-path DB read**
+  ([lib/telegram/with-timeout.ts](lib/telegram/with-timeout.ts)) — if the
+  database is slow or unreachable, the bot falls back to a default instead
+  of hanging.
+- **AI is skipped whenever the fast local parser is confident** — a caption
+  with a clear price and name (`"750 000 so'm"`) never triggers a network AI
+  call, even with `AI_PROVIDER=anthropic` configured.
+- `answerCallbackQuery` is called immediately on every button tap, before
+  any processing, so Telegram's loading spinner clears right away.
+
+Run `npm run telegram:bench` any time to check real-world latency:
+
+```bash
+npm run telegram:bench
+```
+
+It reports `getMe` latency, a database ping, current delivery mode
+(webhook vs. polling), and whether duplicate polling is possible — without
+ever printing your token or keys.
+
+### An alternative to tunnels: long polling
+
+Webhooks need a public HTTPS URL (a tunnel, or a real deployment). For local
+development without any tunnel, run the bot as a long-polling worker
+instead:
+
+```bash
+npm run dev         # terminal 1 — the Next.js app (public shop, dashboard)
+npm run telegram    # terminal 2 — long-polling worker, no public URL needed
+```
+
+`npm run telegram` deletes any existing webhook on startup (Telegram only
+allows one delivery mode at a time), then holds a `getUpdates` long-poll
+open and processes updates the instant they arrive — no artificial sleep
+loops between polls. If you accidentally run it twice, Telegram returns a
+`409 Conflict` to the second instance and it exits immediately instead of
+competing with the first.
+
+## 9. Connecting a real Telegram bot
 
 ### Creating the bot with BotFather
 1. Open Telegram, message [@BotFather](https://t.me/BotFather).
@@ -182,15 +232,23 @@ will refuse to run, and the bot only responds to real Telegram messages via
 the webhook.
 
 ### Starting the bot locally
-Telegram needs a public HTTPS URL to send updates to, so for local testing
-tunnel your dev server, e.g. with [ngrok](https://ngrok.com):
+Webhooks need a public HTTPS URL. Two options:
+
+**Option A — long polling, no tunnel needed (simplest):** see §8 above,
+just run `npm run dev` + `npm run telegram` in two terminals. Skip the rest
+of this subsection entirely.
+
+**Option B — webhook + tunnel** (needed if you specifically want to test
+the production-style webhook path locally):
 ```bash
 npm run dev
-ngrok http 3000
+npx cloudflared tunnel --url http://localhost:3000   # no account needed
 ```
-Then register the webhook with the tunnel's URL:
+(`ngrok http 3000` works too, but recent ngrok versions require a free
+account/authtoken; Cloudflare's quick tunnel doesn't.) Then register the
+webhook with the tunnel's URL:
 ```bash
-npm run webhook:set -- https://<your-ngrok-id>.ngrok-free.app
+npm run webhook:set -- https://<your-tunnel-domain>
 ```
 (This calls Telegram's `setWebhook` with your URL + secret token — see
 `scripts/set-telegram-webhook.mjs`.)
@@ -242,7 +300,7 @@ immediately get the 4-button main menu.
   ([lib/telegram/channel-posts.ts](lib/telegram/channel-posts.ts)) and
   attaches extra photos to the product created from the first message.
 
-## 9. The "Website Builder" path (no Telegram channel yet)
+## 10. The "Website Builder" path (no Telegram channel yet)
 
 Some sellers want a shop before they've decided on a channel, or prefer a
 web form. From the bot's main menu, **🛍 Create a website** opens
@@ -256,15 +314,15 @@ Separately, any shop *can* be linked to a dashboard account after the fact:
 send the bot `/link` to get a one-time code, then redeem it at
 `/onboarding/link`.
 
-## 10. Deploying to Vercel
+## 11. Deploying to Vercel
 
 1. Push this repo to GitHub.
 2. Import it in [Vercel](https://vercel.com/new).
 3. Add all the environment variables from `.env.example`.
 4. Deploy. Note your production URL, set `NEXT_PUBLIC_APP_URL` to it, and
    redeploy (so bot-generated links/buttons are correct).
-5. Point the Telegram webhook at your Vercel URL (§8, "Starting the bot
-   locally" step, using the production URL instead of an ngrok tunnel).
+5. Point the Telegram webhook at your Vercel URL (§9, "Starting the bot
+   locally" step, using the production URL instead of a tunnel).
 6. Re-run the Supabase migrations against your production project if it
    differs from the one you developed against.
 
