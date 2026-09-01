@@ -50,7 +50,8 @@ export async function getResolvedAiConfig(): Promise<ResolvedAiConfig> {
   }
   if (!textApiKey && textProvider !== "mock") textProvider = "mock";
 
-  let imageProvider: ImageAiProvider = (row?.image_provider as ImageAiProvider) || "template";
+  let imageProvider: ImageAiProvider =
+    (row?.image_provider as ImageAiProvider) || (process.env.IMAGE_PROVIDER as ImageAiProvider) || "template";
   let imageApiKey: string | null = null;
   let imageKeySource: ResolvedAiConfig["imageKeySource"] = "none";
 

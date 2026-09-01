@@ -36,24 +36,24 @@ const MESSAGES = {
 
   // --- main menu (menu.ts) ---
   "menu.welcome": {
-    uz: "👋 *Post2Shop*ga xush kelibsiz!\n\nBitta mahsulotni professional veb-sahifaga yoki premium Telegram postiga aylantiring.\n\nNimani yaratmoqchisiz?",
-    ru: "👋 Добро пожаловать в *Post2Shop*!\n\nПревратите один товар в профессиональный сайт или премиальный пост в Telegram.\n\nЧто хотите создать?",
-    en: "👋 Welcome to *Post2Shop*!\n\nTurn one product into a professional website or a premium Telegram post.\n\nWhat do you want to create?",
+    uz: "👋 *Post2Shop*ga xush kelibsiz!\n\nNima qilmoqchisiz?",
+    ru: "👋 Добро пожаловать в *Post2Shop*!\n\nЧто хотите сделать?",
+    en: "👋 Welcome to Post2Shop!\n\nWhat do you want to do?",
   },
   "menu.btn.createWebsite": {
-    uz: "🌐 Mahsulot veb-sayti",
-    ru: "🌐 Веб-сайт товара",
-    en: "🌐 Product Website",
+    uz: "🌐 Veb-sayt yaratish",
+    ru: "🌐 Создать сайт",
+    en: "🌐 Create Website",
   },
   "menu.btn.telegramPost": {
     uz: "📢 Telegram post yaratish",
     ru: "📢 Создать пост в Telegram",
-    en: "📢 Telegram Channel Post",
+    en: "📢 Create Telegram Post",
   },
   "menu.btn.connectChannel": {
-    uz: "🔗 Kanalimni ulash",
-    ru: "🔗 Подключить мой канал",
-    en: "🔗 Connect My Channel",
+    uz: "🔗 Kanal ulash",
+    ru: "🔗 Подключить канал",
+    en: "🔗 Connect Channel",
   },
   "menu.btn.myShops": {
     uz: "⚙️ Do'konlarim",
@@ -61,9 +61,9 @@ const MESSAGES = {
     en: "⚙️ My shops",
   },
   "menu.btn.myProducts": {
-    uz: "🛍 Mahsulotlarim",
-    ru: "🛍 Мои товары",
-    en: "🛍 My Products",
+    uz: "📦 Mahsulotlarim",
+    ru: "📦 Мои товары",
+    en: "📦 My Products",
   },
   "menu.btn.settings": {
     uz: "⚙️ Sozlamalar",
@@ -257,6 +257,8 @@ const MESSAGES = {
   "product.field.price": { uz: "Narxi", ru: "Цена", en: "Price" },
   "product.field.description": { uz: "Tavsif", ru: "Описание", en: "Description" },
   "product.field.availability": { uz: "Mavjudligi", ru: "Наличие", en: "Availability" },
+  "product.field.delivery": { uz: "Yetkazib berish", ru: "Доставка", en: "Delivery" },
+  "product.field.contact": { uz: "Kontakt", ru: "Контакт", en: "Contact" },
   "product.chooseAvailability": {
     uz: "Mahsulot holatini tanlang:",
     ru: "Выберите статус наличия:",
@@ -278,6 +280,16 @@ const MESSAGES = {
     uz: "Yangi tavsifni yozing:",
     ru: "Напишите новое описание:",
     en: "Type the new description:",
+  },
+  "product.promptDelivery": {
+    uz: "Yangi yetkazib berish ma'lumotini yozing:",
+    ru: "Напишите новую информацию о доставке:",
+    en: "Type the new delivery info:",
+  },
+  "product.promptContact": {
+    uz: "Yangi kontaktni yozing (masalan: @sellername):",
+    ru: "Напишите новый контакт (например: @sellername):",
+    en: "Type the new contact (e.g. @sellername):",
   },
   "product.invalidPrice": {
     uz: "Iltimos, faqat raqam kiriting (masalan: 750000).",
@@ -391,24 +403,34 @@ const MESSAGES = {
 
   // --- Telegram post composer (post-composer.ts) ---
   "composer.askImage": {
-    uz: "1/4. Mahsulot rasmini yuboring.\n\n(Rasmsiz davom etish uchun /skip yozing.)",
-    ru: "1/4. Отправьте фото товара.\n\n(Чтобы продолжить без фото, напишите /skip.)",
-    en: "1/4. Send the product image.\n\n(Type /skip to continue without one.)",
+    uz: "1/6. Mahsulot rasmini yuboring.\n\n(Rasmsiz davom etish uchun /skip yozing.)",
+    ru: "1/6. Отправьте фото товара.\n\n(Чтобы продолжить без фото, напишите /skip.)",
+    en: "1/6. Send the product image.\n\n(Type /skip to continue without one.)",
   },
   "composer.askName": {
-    uz: "2/4. Mahsulot nomi?",
-    ru: "2/4. Название товара?",
-    en: "2/4. Product name?",
+    uz: "2/6. Mahsulot nomi?",
+    ru: "2/6. Название товара?",
+    en: "2/6. Product name?",
   },
   "composer.askPrice": {
-    uz: "3/4. Narxi? (faqat raqam, masalan: 750000)",
-    ru: "3/4. Цена? (только число, например: 750000)",
-    en: "3/4. Price? (numbers only, e.g. 750000)",
+    uz: "3/6. Narxi? (faqat raqam, masalan: 750000)",
+    ru: "3/6. Цена? (только число, например: 750000)",
+    en: "3/6. Price? (numbers only, e.g. 750000)",
   },
   "composer.askInfo": {
-    uz: "4/4. Qisqacha ma'lumot qo'shing (tavsif, o'lchamlar, yetkazib berish, kontakt).\n\n(O'tkazib yuborish uchun /skip yozing.)",
-    ru: "4/4. Добавьте краткую информацию (описание, размеры, доставка, контакт).\n\n(Чтобы пропустить, напишите /skip.)",
-    en: "4/4. Add short product information (description, sizes, delivery, contact).\n\n(Type /skip to skip.)",
+    uz: "4/6. Qisqacha ma'lumot qo'shing (tavsif).\n\n(O'tkazib yuborish uchun /skip yozing.)",
+    ru: "4/6. Добавьте краткое описание.\n\n(Чтобы пропустить, напишите /skip.)",
+    en: "4/6. Add a short product description.\n\n(Type /skip to skip.)",
+  },
+  "composer.askSizes": {
+    uz: "5/6. O'lcham/rang bormi? (ixtiyoriy)\n\nMasalan: 40, 41, 42 / Qora, Oq\n(chapda o'lchamlar, \"/\" dan keyin ranglar — ranglar bo'lmasa shart emas)\n\n(O'tkazib yuborish uchun /skip yozing.)",
+    ru: "5/6. Есть размеры/цвета? (необязательно)\n\nНапример: 40, 41, 42 / Чёрный, Белый\n(слева размеры, после \"/\" цвета — цвета не обязательны)\n\n(Чтобы пропустить, напишите /skip.)",
+    en: "5/6. Sizes/colors? (optional)\n\nE.g.: 40, 41, 42 / Black, White\n(sizes on the left, colors after \"/\" — colors are optional)\n\n(Type /skip to skip.)",
+  },
+  "composer.askDelivery": {
+    uz: "6/6. Yetkazib berish haqida ma'lumot? (ixtiyoriy)\n\n(O'tkazib yuborish uchun /skip yozing.)",
+    ru: "6/6. Информация о доставке? (необязательно)\n\n(Чтобы пропустить, напишите /skip.)",
+    en: "6/6. Delivery info? (optional)\n\n(Type /skip to skip.)",
   },
   "composer.chooseStyle": {
     uz: "Uslubni tanlang:",

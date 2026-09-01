@@ -11,15 +11,17 @@ export async function sendLanguagePicker(chatId: number, lang: Lang = "uz") {
   await sendMessage(chatId, t(lang, "lang.prompt"), { replyMarkup: languagePickerKeyboard() });
 }
 
+// Telegram Post is the primary MVP flow — listed first. Website generation
+// is kept (per product spec: "do not remove it") but is secondary for now.
 export function mainMenuKeyboard(lang: Lang) {
   return inlineKeyboard([
-    [{ text: t(lang, "menu.btn.createWebsite"), callback_data: "menu:create_website" }],
     [{ text: t(lang, "menu.btn.telegramPost"), callback_data: "menu:telegram_post" }],
     [{ text: t(lang, "menu.btn.connectChannel"), callback_data: "menu:connect_channel" }],
     [{ text: t(lang, "menu.btn.myProducts"), callback_data: "menu:my_products" }],
+    [{ text: t(lang, "menu.btn.createWebsite"), callback_data: "menu:create_website" }],
     [
-      { text: t(lang, "menu.btn.settings"), callback_data: "menu:settings" },
       { text: t(lang, "menu.btn.help"), callback_data: "menu:help" },
+      { text: t(lang, "menu.btn.settings"), callback_data: "menu:settings" },
     ],
   ]);
 }

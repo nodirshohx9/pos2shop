@@ -23,6 +23,8 @@ export type BotState =
   | "awaiting_post_name"
   | "awaiting_post_price"
   | "awaiting_post_info"
+  | "awaiting_post_sizes"
+  | "awaiting_post_delivery"
   | "awaiting_post_edit_field";
 
 export interface PostDraft {
@@ -31,9 +33,13 @@ export interface PostDraft {
   price?: number;
   oldPrice?: number;
   description?: string;
+  sizes?: string[];
+  colors?: string[];
+  delivery?: string;
+  sellerContact?: string;
   productId?: string;
   telegramPostId?: string;
-  editField?: "name" | "price" | "description";
+  editField?: "name" | "price" | "description" | "delivery" | "contact";
 }
 
 export interface BotSessionData {

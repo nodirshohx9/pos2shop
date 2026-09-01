@@ -24,7 +24,7 @@ export const TELEGRAM_POST_STYLES: { id: TelegramPostStyle; label: string; emoji
   { id: "minimal", label: "Minimal", emoji: "🖤", description: "Short, clean, no fluff." },
   { id: "fashion", label: "Fashion", emoji: "👗", description: "Editorial tone — clothing & accessories." },
   { id: "electronics", label: "Electronics", emoji: "⚡", description: "Specs-forward, tech-savvy tone." },
-  { id: "urgent_sale", label: "Urgent Sale", emoji: "🔥", description: "Limited-time, act-now energy." },
+  { id: "urgent_sale", label: "Sale", emoji: "🔥", description: "Limited-time, act-now energy." },
   { id: "luxury", label: "Luxury", emoji: "💎", description: "Understated, premium, exclusive." },
 ];
 

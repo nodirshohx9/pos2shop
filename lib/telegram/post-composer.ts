@@ -93,7 +93,27 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
 
   if (session.state === "awaiting_post_info") {
     const description = text === "/skip" ? undefined : text;
-    const nextDraft = { ...draft, description };
+    await setSession(db, telegramUserId, { state: "awaiting_post_sizes", data: { postDraft: { ...draft, description } } });
+    await sendMessage(chatId, t(lang, "composer.askSizes"));
+    return true;
+  }
+
+  if (session.state === "awaiting_post_sizes") {
+    let sizes: string[] | undefined;
+    let colors: string[] | undefined;
+    if (text !== "/skip") {
+      const [sizesPart, colorsPart] = text.split("/");
+      sizes = sizesPart.split(",").map((s) => s.trim()).filter(Boolean);
+      if (colorsPart) colors = colorsPart.split(",").map((c) => c.trim()).filter(Boolean);
+    }
+    await setSession(db, telegramUserId, { state: "awaiting_post_delivery", data: { postDraft: { ...draft, sizes, colors } } });
+    await sendMessage(chatId, t(lang, "composer.askDelivery"));
+    return true;
+  }
+
+  if (session.state === "awaiting_post_delivery") {
+    const delivery = text === "/skip" ? undefined : text;
+    const nextDraft = { ...draft, delivery };
     await setSession(db, telegramUserId, { state: "idle", data: { postDraft: nextDraft } });
     await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
     return true;
@@ -113,7 +133,7 @@ async function applyEditAndRegenerate(
   telegramUserId: number,
   lang: Lang,
   telegramPostId: string,
-  field: "name" | "price" | "description",
+  field: "name" | "price" | "description" | "delivery" | "contact",
   value: string
 ) {
   const { data: post } = await db.from("telegram_posts").select("*, products(*)").eq("id", telegramPostId).single();
@@ -137,6 +157,10 @@ async function applyEditAndRegenerate(
       return;
     }
     update.name = value;
+  } else if (field === "delivery") {
+    update.delivery_info = value;
+  } else if (field === "contact") {
+    update.seller_contact = value.startsWith("@") || /^\+?\d/.test(value) ? value : `@${value}`;
   } else {
     update.description = value;
   }
@@ -205,12 +229,12 @@ export async function handleInitialStyleCallback(db: SupabaseClient, style: Tele
     currency: "UZS",
     description: draft.description ?? null,
     category: null,
-    sizes: [],
-    colors: [],
-    deliveryInfo: null,
+    sizes: draft.sizes ?? [],
+    colors: draft.colors ?? [],
+    deliveryInfo: draft.delivery ?? null,
     paymentInfo: null,
     brandName: null,
-    sellerContact: null,
+    sellerContact: draft.sellerContact ?? null,
     ctaText: null,
     imageUrls: draft.imageUrl ? [draft.imageUrl] : [],
     publish: false,
@@ -255,7 +279,11 @@ export async function handlePostCallback(db: SupabaseClient, action: string, pos
           { text: t(lang, "product.field.name"), callback_data: `post:ef:${postId}:n` },
           { text: t(lang, "product.field.price"), callback_data: `post:ef:${postId}:p` },
         ],
-        [{ text: t(lang, "product.field.description"), callback_data: `post:ef:${postId}:d` }],
+        [
+          { text: t(lang, "product.field.description"), callback_data: `post:ef:${postId}:d` },
+          { text: t(lang, "product.field.delivery"), callback_data: `post:ef:${postId}:l` },
+        ],
+        [{ text: t(lang, "product.field.contact"), callback_data: `post:ef:${postId}:c` }],
       ]),
     });
     return;
@@ -302,15 +330,30 @@ export async function handleSetStyleCallback(db: SupabaseClient, postId: string,
   await regenerateAndSend(db, chatId, telegramUserId, lang, product as Product, style, postId);
 }
 
+const EDIT_FIELD_CODES = {
+  n: "name",
+  p: "price",
+  d: "description",
+  l: "delivery",
+  c: "contact",
+} as const;
+
+const EDIT_FIELD_PROMPTS = {
+  name: "product.promptName",
+  price: "product.promptPrice",
+  description: "product.promptDescription",
+  delivery: "product.promptDelivery",
+  contact: "product.promptContact",
+} as const;
+
 export async function handleEditFieldCallback(db: SupabaseClient, postId: string, fieldCode: string, chatId: number, telegramUserId: number, lang: Lang) {
-  const field = fieldCode === "n" ? "name" : fieldCode === "p" ? "price" : "description";
+  const field = EDIT_FIELD_CODES[fieldCode as keyof typeof EDIT_FIELD_CODES] ?? "description";
   const session = await getSession(db, telegramUserId);
   await setSession(db, telegramUserId, {
     state: "awaiting_post_edit_field",
     data: { postDraft: { ...session.data.postDraft, telegramPostId: postId, editField: field } },
   });
-  const prompt = field === "name" ? "product.promptName" : field === "price" ? "product.promptPrice" : "product.promptDescription";
-  await sendMessage(chatId, t(lang, prompt));
+  await sendMessage(chatId, t(lang, EDIT_FIELD_PROMPTS[field]));
 }
 
 export async function handleSendToChannelCallback(db: SupabaseClient, channelDbId: string, chatId: number, telegramUserId: number, lang: Lang) {
