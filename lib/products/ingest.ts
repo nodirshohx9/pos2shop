@@ -1,7 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getAiProvider } from "@/lib/ai";
+import { extractProduct, getAiProvider } from "@/lib/ai";
+import type { ParseResult } from "@/lib/ai/types";
 import { toSlug } from "@/lib/slug";
 import { getPlanLimits } from "@/lib/plans";
+import { timed } from "@/lib/telegram/perf";
 import type { Plan } from "@/types";
 
 export interface IngestInput {
@@ -33,8 +35,21 @@ export async function ingestTelegramPost(
   db: SupabaseClient,
   input: IngestInput
 ): Promise<IngestResult> {
-  const provider = getAiProvider();
-  const result = await provider.parseProduct(input.caption);
+  // Fast path: try the deterministic local parser first (regex-based, zero
+  // network calls, sub-millisecond). If it confidently got both critical
+  // fields (name + price), use it directly and skip the AI call entirely —
+  // "750 000 so'm" should never need a network round trip just to read a
+  // price. Only fall through to the configured provider (which is itself
+  // instant for the mock provider, or a real network call for Anthropic)
+  // when local extraction couldn't get everything.
+  const localFast = extractProduct(input.caption);
+  let result: ParseResult;
+  if (localFast.name && localFast.price !== null) {
+    result = { data: localFast, provider: "local-fast-path", confidence: "high", warnings: [] };
+  } else {
+    const provider = getAiProvider();
+    result = await timed(`ai:${provider.name}`, provider.parseProduct(input.caption));
+  }
   const warnings = [...result.warnings];
 
   await db.from("ai_parsing_logs").insert({

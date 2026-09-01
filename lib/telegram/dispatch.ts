@@ -2,6 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { answerCallbackQuery, sendMessage } from "./api";
 import { getLanguage, getSession } from "./session";
 import { t, type Lang } from "./i18n";
+import { startTimer } from "./perf";
+import { markUpdateSeen } from "./cache";
 import {
   handleCancelCommand,
   handleCreateWebsiteCallback,
@@ -30,23 +32,46 @@ import type { TgUpdate } from "./types";
 
 /**
  * Single entry point for all Telegram updates — used by the real webhook
- * route (app/api/telegram/webhook/route.ts) AND the dev mock-bot route
- * (app/api/dev/mock-bot-update/route.ts), so both paths exercise the exact
+ * route (app/api/telegram/webhook/route.ts), the optional long-polling
+ * worker (scripts/telegram-poll.ts), AND the dev mock-bot route
+ * (app/api/dev/mock-bot-update/route.ts), so every path exercises the exact
  * same conversation logic.
  */
 export async function processTelegramUpdate(db: SupabaseClient, update: TgUpdate): Promise<void> {
+  // Telegram can redeliver the same update (e.g. a slow/dropped webhook
+  // response) — skip reprocessing instead of risking a duplicate product or
+  // a confusing repeat message to the seller. Cheap in-memory check, no DB.
+  if (!markUpdateSeen(update.update_id)) {
+    console.log(`[telegram] update ${update.update_id}: duplicate delivery, skipped`);
+    return;
+  }
+
+  const kind = update.message
+    ? "message"
+    : update.channel_post
+      ? "channel_post"
+      : update.edited_channel_post
+        ? "edited_channel_post"
+        : update.callback_query
+          ? "callback_query"
+          : "unknown";
+  const timer = startTimer(`update ${update.update_id} (${kind})`);
+  timer.mark("received");
+
   if (update.message) {
-    await handlePrivateMessage(db, update);
+    await handlePrivateMessage(db, update, timer);
   } else if (update.channel_post) {
     await handleChannelPost(db, update.channel_post);
   } else if (update.edited_channel_post) {
     await handleEditedChannelPost(db, update.edited_channel_post);
   } else if (update.callback_query) {
-    await handleCallback(db, update);
+    await handleCallback(db, update, timer);
   }
+
+  timer.mark("completed");
 }
 
-async function handlePrivateMessage(db: SupabaseClient, update: TgUpdate) {
+async function handlePrivateMessage(db: SupabaseClient, update: TgUpdate, timer: ReturnType<typeof startTimer>) {
   const message = update.message!;
   if (message.chat.type !== "private") return;
 
@@ -54,77 +79,124 @@ async function handlePrivateMessage(db: SupabaseClient, update: TgUpdate) {
   if (!telegramUserId) return;
   const chatId = message.chat.id;
   const text = message.text?.trim() ?? "";
+  timer.mark("parsed");
 
+  // Language resolution is the only "database dependency" simple commands
+  // pay for, and it's served from an in-memory cache after the seller's
+  // first message (see lib/telegram/session.ts) — so /start and /help are
+  // effectively a cache hit + sendMessage, no real DB round trip, no AI.
   const storedLang = await getLanguage(db, telegramUserId);
+  timer.mark("language resolved");
 
   // First-ever /start (or any message) from a seller who hasn't picked a
   // language yet: ask first, before anything else.
   if (!storedLang && text !== "/language") {
     await sendLanguagePicker(chatId);
+    timer.mark("sendMessage (language picker)");
     return;
   }
   const lang: Lang = storedLang ?? "uz";
 
-  if (text === "/language") return sendLanguagePicker(chatId, lang);
+  if (text === "/language") {
+    await sendLanguagePicker(chatId, lang);
+    timer.mark("sendMessage (/language)");
+    return;
+  }
 
   // 1. Forwarded messages: channel verification or old-post import offer.
   if (message.forward_from_chat) {
-    if (await handleForwardedPrivateMessage(db, message, lang)) return;
+    if (await handleForwardedPrivateMessage(db, message, lang)) {
+      timer.mark("handled (forwarded message)");
+      return;
+    }
   }
 
-  // 2. Commands.
-  if (text === "/start") return handleStartCommand(db, chatId, telegramUserId, lang);
-  if (text === "/help") return handleHelpCommand(chatId, lang);
-  if (text === "/cancel") return handleCancelCommand(db, chatId, telegramUserId, lang);
-  if (text === "/myshops") return handleMyShopsCommand(db, chatId, telegramUserId, lang);
-  if (text === "/products") return handleProductsCommand(db, chatId, telegramUserId, lang);
-  if (text === "/link") return handleLinkCommand(db, chatId, telegramUserId, lang);
+  // 2. Commands. /start and /help are pure — no product/analytics/channel
+  // lookups, no AI — straight to sendMessage.
+  if (text === "/start") {
+    await handleStartCommand(db, chatId, telegramUserId, lang);
+    timer.mark("sendMessage (/start)");
+    return;
+  }
+  if (text === "/help") {
+    await handleHelpCommand(chatId, lang);
+    timer.mark("sendMessage (/help)");
+    return;
+  }
+  if (text === "/cancel") {
+    await handleCancelCommand(db, chatId, telegramUserId, lang);
+    return timer.mark("handled (/cancel)");
+  }
+  if (text === "/myshops") {
+    await handleMyShopsCommand(db, chatId, telegramUserId, lang);
+    return timer.mark("handled (/myshops)");
+  }
+  if (text === "/products") {
+    await handleProductsCommand(db, chatId, telegramUserId, lang);
+    return timer.mark("handled (/products)");
+  }
+  if (text === "/link") {
+    await handleLinkCommand(db, chatId, telegramUserId, lang);
+    return timer.mark("handled (/link)");
+  }
 
   // 3. Free text: dispatch based on the seller's current conversation state.
-  if (await handleProductFieldReply(db, message, lang)) return;
-  if (await handleChannelFlowText(db, message, lang)) return;
+  if (await handleProductFieldReply(db, message, lang)) {
+    timer.mark("handled (product field reply)");
+    return;
+  }
+  if (await handleChannelFlowText(db, message, lang)) {
+    timer.mark("handled (channel flow text)");
+    return;
+  }
 
   // 4. Nothing matched — remind them how to get back to the menu.
   const session = await getSession(db, telegramUserId);
   if (session.state === "idle") {
     await sendMessage(chatId, t(lang, "menu.idleHint"));
   }
+  timer.mark("handled (fallback)");
 }
 
-async function handleCallback(db: SupabaseClient, update: TgUpdate) {
+async function handleCallback(db: SupabaseClient, update: TgUpdate, timer: ReturnType<typeof startTimer>) {
   const cb = update.callback_query!;
   const chatId = cb.message?.chat.id;
   const telegramUserId = cb.from.id;
   if (!chatId || !cb.data) return;
 
+  // Answer IMMEDIATELY, before any lookup or processing — this is what
+  // clears Telegram's button loading spinner. Everything else can take as
+  // long as it needs without the user seeing a stuck spinner.
+  await answerCallbackQuery(cb.id);
+  timer.mark("callback answered");
+
   const storedLang = await getLanguage(db, telegramUserId);
   const lang: Lang = storedLang ?? "uz";
+  timer.mark("language resolved");
 
   const [kind, action, id] = cb.data.split(":");
 
-  try {
-    if (kind === "lang") {
-      await handleLanguageCallback(db, action as Lang, chatId, telegramUserId);
-    } else if (kind === "menu") {
-      if (action === "create_website") await handleCreateWebsiteCallback(chatId, lang);
-      else if (action === "connect_channel") await startChannelConnectFlow(db, chatId, telegramUserId, lang);
-      else if (action === "my_shops") await handleMyShopsCommand(db, chatId, telegramUserId, lang);
-      else if (action === "help") await handleHelpCommand(chatId, lang);
-      else if (action === "language") await sendLanguagePicker(chatId, lang);
-    } else if (kind === "shop" && action === "products" && id) {
-      await handleShopProductsCallback(db, id, chatId, lang);
-    } else if (kind === "product" && action === "editmenu" && id) {
-      await handleProductEditMenu(db, id, chatId, telegramUserId, lang);
-    } else if (kind === "product" && (action === "hide" || action === "show") && id) {
-      await handleProductVisibilityCallback(db, action, id, chatId, telegramUserId, lang);
-    } else if (kind === "editfield" && id) {
-      await handleEditFieldCallback(db, action as "name" | "price" | "description" | "availability", id, chatId, telegramUserId, lang);
-    } else if (kind === "setavail" && id) {
-      await handleSetAvailabilityCallback(db, action as "in_stock" | "out_of_stock", id, chatId, telegramUserId, lang);
-    } else if (kind === "import") {
-      await handleImportCallback(db, cb.data, chatId, telegramUserId, lang);
-    }
-  } finally {
-    await answerCallbackQuery(cb.id);
+  if (kind === "lang") {
+    await handleLanguageCallback(db, action as Lang, chatId, telegramUserId);
+  } else if (kind === "menu") {
+    if (action === "create_website") await handleCreateWebsiteCallback(chatId, lang);
+    else if (action === "connect_channel") await startChannelConnectFlow(db, chatId, telegramUserId, lang);
+    else if (action === "my_shops") await handleMyShopsCommand(db, chatId, telegramUserId, lang);
+    else if (action === "help") await handleHelpCommand(chatId, lang);
+    else if (action === "language") await sendLanguagePicker(chatId, lang);
+  } else if (kind === "shop" && action === "products" && id) {
+    await handleShopProductsCallback(db, id, chatId, lang);
+  } else if (kind === "product" && action === "editmenu" && id) {
+    await handleProductEditMenu(db, id, chatId, telegramUserId, lang);
+  } else if (kind === "product" && (action === "hide" || action === "show") && id) {
+    await handleProductVisibilityCallback(db, action, id, chatId, telegramUserId, lang);
+  } else if (kind === "editfield" && id) {
+    await handleEditFieldCallback(db, action as "name" | "price" | "description" | "availability", id, chatId, telegramUserId, lang);
+  } else if (kind === "setavail" && id) {
+    await handleSetAvailabilityCallback(db, action as "in_stock" | "out_of_stock", id, chatId, telegramUserId, lang);
+  } else if (kind === "import") {
+    await handleImportCallback(db, cb.data, chatId, telegramUserId, lang);
   }
+
+  timer.mark(`handled (${cb.data})`);
 }

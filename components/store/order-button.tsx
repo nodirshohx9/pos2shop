@@ -25,9 +25,12 @@ export function OrderButton({
     }).catch(() => {});
 
     if (!contactOrUrl) return;
+    const isPhone = /^\+?\d{7,15}$/.test(contactOrUrl.replace(/[\s-]/g, ""));
     const url = contactOrUrl.startsWith("http")
       ? contactOrUrl
-      : `https://t.me/${contactOrUrl.replace(/^@/, "")}`;
+      : isPhone
+        ? `tel:${contactOrUrl.replace(/[\s-]/g, "")}`
+        : `https://t.me/${contactOrUrl.replace(/^@/, "")}`;
     window.open(url, "_blank", "noopener,noreferrer");
   }
 

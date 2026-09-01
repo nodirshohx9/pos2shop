@@ -4,21 +4,40 @@ import { getLanguage, setSession } from "./session";
 import { ingestTelegramPost } from "@/lib/products/ingest";
 import { productAddedMessage, missingFieldQuestion } from "./product-format";
 import { t, type Lang } from "./i18n";
-import type { TgMessage } from "./types";
+import { channelShopCache, shopBasicsCache, invalidateChannelShop, type ShopBasics } from "./cache";
+import { timed, startTimer } from "./perf";
+import { wouldUseRealAi } from "@/lib/ai";
+import type { TgMessage, TgPhotoSize } from "./types";
 import type { Plan } from "@/types";
 
 interface ShopChannel {
   shop_id: string;
-  telegram_channel_id: number;
 }
 
 async function findChannel(db: SupabaseClient, telegramChannelId: number): Promise<ShopChannel | null> {
-  const { data } = await db
-    .from("telegram_channels")
-    .select("shop_id, telegram_channel_id")
-    .eq("telegram_channel_id", telegramChannelId)
-    .eq("status", "active")
-    .maybeSingle();
+  const cached = channelShopCache.get(telegramChannelId);
+  if (cached !== undefined) return cached;
+
+  const { data } = await timed(
+    "db:findChannel",
+    db.from("telegram_channels").select("shop_id").eq("telegram_channel_id", telegramChannelId).eq("status", "active").maybeSingle()
+  );
+
+  channelShopCache.set(telegramChannelId, data);
+  return data;
+}
+
+/** Shop plan/slug/owner in one cached row — avoids a fresh query on every single post. */
+async function getShopBasics(db: SupabaseClient, shopId: string): Promise<ShopBasics | null> {
+  const cached = shopBasicsCache.get(shopId);
+  if (cached !== undefined) return cached;
+
+  const { data } = await timed(
+    "db:getShopBasics",
+    db.from("shops").select("plan, slug, telegram_owner_id").eq("id", shopId).maybeSingle()
+  );
+
+  shopBasicsCache.set(shopId, data);
   return data;
 }
 
@@ -55,6 +74,7 @@ async function tryHandleConnectCommand(db: SupabaseClient, message: TgMessage): 
     },
     { onConflict: "telegram_channel_id" }
   );
+  invalidateChannelShop(message.chat.id);
 
   await db.from("channel_connect_codes").update({ used: true }).eq("id", codeRow.id);
 
@@ -70,11 +90,22 @@ async function tryHandleConnectCommand(db: SupabaseClient, message: TgMessage): 
   return true;
 }
 
+/**
+ * Picks a reasonably sized image for the storefront (Telegram's `photo`
+ * array is sorted smallest-to-largest). The absolute largest variant is
+ * frequently 1280px+ and not worth the extra download/CDN weight for a
+ * product thumbnail/gallery — the second-largest (~800px on most uploads)
+ * is plenty, with the largest kept as a fallback for small photos.
+ */
+function pickPhotoSize(sizes: TgPhotoSize[]): TgPhotoSize {
+  return sizes.length >= 2 ? sizes[sizes.length - 2] : sizes[sizes.length - 1];
+}
+
 async function resolveImageUrls(message: TgMessage): Promise<string[]> {
   if (!message.photo || message.photo.length === 0) return [];
-  const largest = message.photo[message.photo.length - 1];
+  const chosen = pickPhotoSize(message.photo);
   try {
-    return [await getFileUrl(largest.file_id)];
+    return [await getFileUrl(chosen.file_id)];
   } catch {
     return [];
   }
@@ -82,10 +113,10 @@ async function resolveImageUrls(message: TgMessage): Promise<string[]> {
 
 /** Resolves the shop's Telegram owner + their chosen bot language in one place. */
 async function getOwner(db: SupabaseClient, shopId: string): Promise<{ ownerId: number; lang: Lang } | null> {
-  const { data: shop } = await db.from("shops").select("telegram_owner_id").eq("id", shopId).maybeSingle();
-  if (!shop?.telegram_owner_id) return null;
-  const lang = (await getLanguage(db, shop.telegram_owner_id)) ?? "uz";
-  return { ownerId: shop.telegram_owner_id as number, lang };
+  const basics = await getShopBasics(db, shopId);
+  if (!basics?.telegram_owner_id) return null;
+  const lang = (await getLanguage(db, basics.telegram_owner_id)) ?? "uz";
+  return { ownerId: basics.telegram_owner_id, lang };
 }
 
 /**
@@ -96,12 +127,12 @@ async function getOwner(db: SupabaseClient, shopId: string): Promise<{ ownerId: 
  * shares the same "awaiting_product_field" session state).
  */
 async function notifyProductResult(db: SupabaseClient, shopId: string, productId: string, warnings: string[]) {
-  const { data: product } = await db.from("products").select("*, shops(slug)").eq("id", productId).single();
-  if (!product) return;
+  const [{ data: product }, owner] = await Promise.all([
+    db.from("products").select("*, shops(slug)").eq("id", productId).single(),
+    getOwner(db, shopId),
+  ]);
+  if (!product || !owner) return;
   const shopSlug = (product.shops as unknown as { slug: string } | null)?.slug;
-
-  const owner = await getOwner(db, shopId);
-  if (!owner) return;
   const { ownerId, lang } = owner;
 
   const { text, keyboard } = productAddedMessage(product, shopSlug, lang);
@@ -125,13 +156,14 @@ async function notifyProductResult(db: SupabaseClient, shopId: string, productId
  * Handles a new `channel_post` update from a connected channel.
  */
 export async function handleChannelPost(db: SupabaseClient, message: TgMessage) {
+  const timer = startTimer(`channel_post ${message.message_id}`);
   if (await tryHandleConnectCommand(db, message)) return;
 
   const channel = await findChannel(db, message.chat.id);
   if (!channel) return; // Not a connected channel — ignore.
+  timer.mark("channel resolved");
 
   const caption = message.caption || message.text || "";
-  const imageUrls = await resolveImageUrls(message);
 
   // Telegram photo albums arrive as one channel_post per photo, sharing the
   // same media_group_id; only the first carries the caption. If we already
@@ -150,6 +182,7 @@ export async function handleChannelPost(db: SupabaseClient, message: TgMessage) 
     const isRecent = sibling && Date.now() - new Date(sibling.created_at).getTime() < 2 * 60 * 1000;
 
     if (isRecent && sibling?.product_id) {
+      const imageUrls = await resolveImageUrls(message);
       if (imageUrls.length > 0) {
         const { count } = await db
           .from("product_images")
@@ -175,8 +208,23 @@ export async function handleChannelPost(db: SupabaseClient, message: TgMessage) 
     }
   }
 
-  const { data: shopRow } = await db.from("shops").select("plan").eq("id", channel.shop_id).single();
-  const plan = (shopRow?.plan ?? "free") as Plan;
+  // Downloading the image (a Telegram API round trip) and looking up the
+  // shop's plan (a DB round trip) are independent — run them together
+  // instead of back to back.
+  const [imageUrls, basics] = await Promise.all([resolveImageUrls(message), getShopBasics(db, channel.shop_id)]);
+  const plan = (basics?.plan ?? "free") as Plan;
+  timer.mark("image + shop plan resolved");
+
+  // Only show a "processing" message when a real (network) AI call is
+  // actually about to happen — most posts are parsed instantly by the local
+  // parser and get their "✅ Product added" reply directly, no filler
+  // message needed.
+  let owner: Awaited<ReturnType<typeof getOwner>> = null;
+  if (wouldUseRealAi(caption)) {
+    owner = await getOwner(db, channel.shop_id);
+    if (owner) await sendMessage(owner.ownerId, t(owner.lang, "channelPost.processing"));
+    timer.mark("sent processing notice");
+  }
 
   const result = await ingestTelegramPost(db, {
     shopId: channel.shop_id,
@@ -187,6 +235,7 @@ export async function handleChannelPost(db: SupabaseClient, message: TgMessage) 
     caption,
     imageUrls,
   });
+  timer.mark("ingest finished");
 
   await db.from("telegram_messages").insert({
     shop_id: channel.shop_id,
@@ -202,11 +251,12 @@ export async function handleChannelPost(db: SupabaseClient, message: TgMessage) 
   if (result.ok && result.productId) {
     await notifyProductResult(db, channel.shop_id, result.productId, result.warnings);
   } else {
-    const owner = await getOwner(db, channel.shop_id);
+    owner = owner ?? (await getOwner(db, channel.shop_id));
     if (owner) {
       await sendMessage(owner.ownerId, t(owner.lang, "channelPost.couldNotUnderstand", result.reason ?? ""));
     }
   }
+  timer.mark("seller notified");
 }
 
 /** Handles an `edited_channel_post` update. */
@@ -215,10 +265,9 @@ export async function handleEditedChannelPost(db: SupabaseClient, message: TgMes
   if (!channel) return;
 
   const caption = message.caption || message.text || "";
-  const imageUrls = await resolveImageUrls(message);
 
-  const { data: shopRow } = await db.from("shops").select("plan").eq("id", channel.shop_id).single();
-  const plan = (shopRow?.plan ?? "free") as Plan;
+  const [imageUrls, basics] = await Promise.all([resolveImageUrls(message), getShopBasics(db, channel.shop_id)]);
+  const plan = (basics?.plan ?? "free") as Plan;
 
   const result = await ingestTelegramPost(db, {
     shopId: channel.shop_id,

@@ -2,27 +2,33 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { inlineKeyboard, sendMessage } from "./api";
 import { publicShopUrl } from "@/lib/constants";
 import { t, type Lang } from "./i18n";
+import { timed } from "./perf";
 
 const APP_URL = () => process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 export async function handleMyShopsCommand(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
-  const { data: shops } = await db
-    .from("shops")
-    .select("id, name, slug")
-    .eq("telegram_owner_id", telegramUserId)
-    .order("created_at", { ascending: false });
+  const { data: shops } = await timed(
+    "db:myShops",
+    db.from("shops").select("id, name, slug").eq("telegram_owner_id", telegramUserId).order("created_at", { ascending: false })
+  );
 
   if (!shops || shops.length === 0) {
     await sendMessage(chatId, t(lang, "shops.none"));
     return;
   }
 
-  for (const shop of shops) {
-    const { count } = await db
-      .from("products")
-      .select("id", { count: "exact", head: true })
-      .eq("shop_id", shop.id);
+  // Independent count queries — run in parallel instead of one DB round
+  // trip per shop.
+  const counts = await timed(
+    "db:myShopsCounts",
+    Promise.all(
+      shops.map((shop: { id: string }) => db.from("products").select("id", { count: "exact", head: true }).eq("shop_id", shop.id))
+    )
+  );
 
+  for (let i = 0; i < shops.length; i++) {
+    const shop = shops[i];
+    const count = counts[i].count;
     await sendMessage(chatId, `🛍 *${shop.name}*\n${t(lang, "shops.productCount", count ?? 0)}`, {
       replyMarkup: inlineKeyboard([
         [
@@ -36,14 +42,19 @@ export async function handleMyShopsCommand(db: SupabaseClient, chatId: number, t
 }
 
 export async function handleShopProductsCallback(db: SupabaseClient, shopId: string, chatId: number, lang: Lang) {
-  const { data: products } = await db
-    .from("products")
-    .select("id, name, price, currency, status, slug")
-    .eq("shop_id", shopId)
-    .order("created_at", { ascending: false })
-    .limit(10);
-
-  const { data: shop } = await db.from("shops").select("slug").eq("id", shopId).maybeSingle();
+  // Independent lookups — run in parallel.
+  const [{ data: products }, { data: shop }] = await timed(
+    "db:shopProducts",
+    Promise.all([
+      db
+        .from("products")
+        .select("id, name, price, currency, status, slug")
+        .eq("shop_id", shopId)
+        .order("created_at", { ascending: false })
+        .limit(10),
+      db.from("shops").select("slug").eq("id", shopId).maybeSingle(),
+    ])
+  );
 
   if (!products || products.length === 0) {
     await sendMessage(chatId, t(lang, "shops.noProducts"));
@@ -70,7 +81,10 @@ export async function handleShopProductsCallback(db: SupabaseClient, shopId: str
 }
 
 export async function handleProductsCommand(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
-  const { data: shops } = await db.from("shops").select("id, name").eq("telegram_owner_id", telegramUserId);
+  const { data: shops } = await timed(
+    "db:productsShopLookup",
+    db.from("shops").select("id, name").eq("telegram_owner_id", telegramUserId)
+  );
 
   if (!shops || shops.length === 0) {
     await sendMessage(chatId, t(lang, "shops.none"));

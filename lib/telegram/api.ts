@@ -1,3 +1,5 @@
+import { timed } from "./perf";
+
 const TELEGRAM_API = "https://api.telegram.org";
 
 function botToken(): string {
@@ -42,7 +44,7 @@ export function getMockOutbox(): MockOutboxEntry[] {
   return mockOutbox;
 }
 
-async function callTelegram<T = unknown>(method: string, payload: Record<string, unknown>): Promise<T> {
+async function rawCall<T>(method: string, payload: Record<string, unknown>): Promise<T> {
   const res = await fetch(`${TELEGRAM_API}/bot${botToken()}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -50,9 +52,43 @@ async function callTelegram<T = unknown>(method: string, payload: Record<string,
   });
   const json = await res.json();
   if (!json.ok) {
-    throw new Error(`Telegram API ${method} failed: ${json.description ?? res.statusText}`);
+    const err = new Error(`Telegram API ${method} failed: ${json.description ?? res.statusText}`) as Error & {
+      errorCode?: number;
+      retryAfter?: number;
+    };
+    err.errorCode = json.error_code;
+    err.retryAfter = json.parameters?.retry_after;
+    throw err;
   }
   return json.result as T;
+}
+
+async function callWithRetry<T>(method: string, payload: Record<string, unknown>): Promise<T> {
+  try {
+    return await rawCall<T>(method, payload);
+  } catch (err) {
+    const retryAfter =
+      (err as { errorCode?: number; retryAfter?: number }).errorCode === 429
+        ? (err as { retryAfter?: number }).retryAfter
+        : undefined;
+    if (retryAfter && retryAfter > 0) {
+      const waitMs = Math.min(retryAfter, 5) * 1000;
+      console.warn(`[telegram] rate limited on ${method}, retrying in ${waitMs}ms`);
+      await new Promise((r) => setTimeout(r, waitMs));
+      return rawCall<T>(method, payload);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Every real Telegram API call goes through here — one choke point for
+ * timing (see lib/telegram/perf.ts) and 429 handling. On a rate limit,
+ * waits exactly the `retry_after` Telegram reports (capped at 5s) and
+ * retries ONCE — no blind retry storms.
+ */
+async function callTelegram<T = unknown>(method: string, payload: Record<string, unknown>): Promise<T> {
+  return timed(`telegram:${method}`, callWithRetry<T>(method, payload));
 }
 
 export interface InlineButton {
@@ -148,6 +184,35 @@ export async function deleteWebhook() {
   return callTelegram("deleteWebhook", {});
 }
 
+/**
+ * Long-polling fetch, used only by scripts/telegram-poll.ts (the optional
+ * `npm run telegram` worker — an alternative to webhooks for local dev with
+ * no public URL/tunnel required). `timeoutSeconds` is Telegram's long-poll
+ * hold time, not a client-side sleep: the HTTP request itself blocks on
+ * Telegram's end until an update arrives or the timeout elapses, so there
+ * is never an idle polling loop with artificial delays between calls.
+ */
+export async function getUpdates(offset: number, timeoutSeconds: number) {
+  return rawCall<
+    Array<{
+      update_id: number;
+      message?: unknown;
+      channel_post?: unknown;
+      edited_channel_post?: unknown;
+      callback_query?: unknown;
+    }>
+  >("getUpdates", {
+    offset,
+    timeout: timeoutSeconds,
+    allowed_updates: ["message", "channel_post", "edited_channel_post", "callback_query"],
+  });
+}
+
 export async function getWebhookInfo() {
   return callTelegram("getWebhookInfo", {});
+}
+
+/** Only ever call this at startup/debug time (e.g. telegram:bench) — never per-request. */
+export async function getMe() {
+  return callTelegram<{ id: number; username: string }>("getMe", {});
 }

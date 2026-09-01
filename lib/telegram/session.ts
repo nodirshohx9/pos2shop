@@ -1,5 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Lang } from "./i18n";
+import { languageCache } from "./cache";
+import { withTimeout } from "./with-timeout";
+import { timed } from "./perf";
 
 /**
  * Telegram is the primary control surface, so all multi-step conversations
@@ -40,29 +43,27 @@ export interface BotSession {
 }
 
 export async function getSession(db: SupabaseClient, telegramUserId: number): Promise<BotSession> {
-  const { data } = await db
-    .from("telegram_bot_sessions")
-    .select("state, data")
-    .eq("telegram_user_id", telegramUserId)
-    .maybeSingle();
+  const { data } = await timed(
+    "db:getSession",
+    db.from("telegram_bot_sessions").select("state, data").eq("telegram_user_id", telegramUserId).maybeSingle()
+  );
 
   if (!data) return { state: "idle", data: {} };
   return { state: data.state as BotState, data: (data.data as BotSessionData) ?? {} };
 }
 
-export async function setSession(
-  db: SupabaseClient,
-  telegramUserId: number,
-  session: BotSession
-): Promise<void> {
-  await db.from("telegram_bot_sessions").upsert(
-    {
-      telegram_user_id: telegramUserId,
-      state: session.state,
-      data: session.data,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "telegram_user_id" }
+export async function setSession(db: SupabaseClient, telegramUserId: number, session: BotSession): Promise<void> {
+  await timed(
+    "db:setSession",
+    db.from("telegram_bot_sessions").upsert(
+      {
+        telegram_user_id: telegramUserId,
+        state: session.state,
+        data: session.data,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "telegram_user_id" }
+    )
   );
 }
 
@@ -70,24 +71,54 @@ export async function clearSession(db: SupabaseClient, telegramUserId: number): 
   await setSession(db, telegramUserId, { state: "idle", data: {} });
 }
 
+const LANG_TIMEOUT_MS = 2500;
+/** Sentinel distinguishing "DB confirmed no preference" from "DB too slow to ask". */
+const TIMED_OUT = Symbol("lang-lookup-timed-out");
+
 /**
- * The seller's chosen bot language. Stored in the same row as the
- * conversation state but as its own column, so it survives clearSession()
- * and state resets. Returns null if the seller has never picked one yet —
- * the caller should show the language picker in that case.
+ * The seller's chosen bot language, served from an in-memory cache first
+ * (see lib/telegram/cache.ts) so repeat /start and callback taps never hit
+ * the database at all. On a cache miss, the DB read is raced against a
+ * short timeout — a slow/misconfigured database must never make the bot
+ * feel unresponsive; callers get a safe "uz" default instead of hanging.
+ *
+ * Returns null only when the database was reachable and confirmed the
+ * seller has never picked a language — that's the one case the caller
+ * should show the language picker for.
  */
 export async function getLanguage(db: SupabaseClient, telegramUserId: number): Promise<Lang | null> {
-  const { data } = await db
-    .from("telegram_bot_sessions")
-    .select("language")
-    .eq("telegram_user_id", telegramUserId)
-    .maybeSingle();
-  return (data?.language as Lang | null) ?? null;
+  const cached = languageCache.get(telegramUserId);
+  if (cached) return cached as Lang;
+
+  const lookup = (async () => {
+    const { data } = await db
+      .from("telegram_bot_sessions")
+      .select("language")
+      .eq("telegram_user_id", telegramUserId)
+      .maybeSingle();
+    return (data?.language as Lang | null) ?? null;
+  })();
+
+  const result = await withTimeout(timed("db:getLanguage", lookup), LANG_TIMEOUT_MS, TIMED_OUT as unknown as Lang | null);
+
+  if (result === (TIMED_OUT as unknown)) {
+    // Don't cache a timeout result — retry properly (fast, via cache-miss
+    // path) once the DB responds. Fall back to a sensible default so the
+    // bot still answers instantly.
+    return "uz";
+  }
+
+  if (result) languageCache.set(telegramUserId, result);
+  return result;
 }
 
 export async function setLanguage(db: SupabaseClient, telegramUserId: number, lang: Lang): Promise<void> {
-  await db.from("telegram_bot_sessions").upsert(
-    { telegram_user_id: telegramUserId, language: lang, updated_at: new Date().toISOString() },
-    { onConflict: "telegram_user_id" }
+  languageCache.set(telegramUserId, lang);
+  await timed(
+    "db:setLanguage",
+    db.from("telegram_bot_sessions").upsert(
+      { telegram_user_id: telegramUserId, language: lang, updated_at: new Date().toISOString() },
+      { onConflict: "telegram_user_id" }
+    )
   );
 }

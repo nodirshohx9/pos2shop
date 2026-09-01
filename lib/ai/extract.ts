@@ -159,6 +159,30 @@ function extractSellerContact(text: string): string | null {
   return match ? `@${match[1]}` : null;
 }
 
+/**
+ * Fast, deterministic phone number extraction — a Telegram @username is
+ * preferred when present (extractSellerContact), but many Uzbek sellers
+ * give a phone number instead. Only matches clearly phone-shaped patterns
+ * (a "+998"/"998" country-code prefix, or a local number sitting next to an
+ * explicit "tel/raqam/phone" keyword) so a bare price digit string is never
+ * mistaken for a phone number.
+ */
+function extractPhone(text: string): string | null {
+  const intlMatch = text.match(/(\+?998[\s-]?\d{2}[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2})/);
+  if (intlMatch) {
+    const digits = intlMatch[1].replace(/[\s-]/g, "");
+    return digits.startsWith("+") ? digits : `+${digits}`;
+  }
+
+  const contextWindow = text.match(/(tel|raqam|phone|contact|aloqa|bog'lanish|звони)[^\n]{0,30}/i);
+  if (contextWindow) {
+    const digits = contextWindow[0].match(/\d{2}[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}/);
+    if (digits) return digits[0].replace(/[\s-]/g, "");
+  }
+
+  return null;
+}
+
 function guessName(text: string): string {
   const firstLine = text
     .split("\n")
@@ -181,7 +205,7 @@ export function extractProduct(rawCaption: string): ParsedProduct {
   const sizes = extractSizes(text);
   const colors = extractColors(text);
   const delivery = extractDelivery(text);
-  const sellerContact = extractSellerContact(text);
+  const sellerContact = extractSellerContact(text) || extractPhone(text);
   const name = guessName(text);
 
   // Description = everything after the first line, minus the contact handle.

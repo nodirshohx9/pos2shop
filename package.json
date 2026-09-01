@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "webhook:set": "node scripts/set-telegram-webhook.mjs"
+    "webhook:set": "node scripts/set-telegram-webhook.mjs",
+    "telegram": "tsx scripts/telegram-poll.ts",
+    "telegram:bench": "tsx scripts/telegram-bench.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.5",
@@ -31,6 +33,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.3",
     "tailwindcss": "^4",
+    "tsx": "^4.23.13",
     "typescript": "^5"
   }
 }

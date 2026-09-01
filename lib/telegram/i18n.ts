@@ -327,6 +327,11 @@ const MESSAGES = {
   },
 
   // --- channel post ingestion (channel-posts.ts) ---
+  "channelPost.processing": {
+    uz: "⏳ Mahsulot aniqlandi. Qayta ishlanmoqda...",
+    ru: "⏳ Товар обнаружен. Обрабатываю...",
+    en: "⏳ Product detected. Processing...",
+  },
   "channelPost.added": {
     uz: "✅ Mahsulot qo'shildi",
     ru: "✅ Товар добавлен",
