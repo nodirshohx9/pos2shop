@@ -31,6 +31,81 @@ export function renderProductCard(input: CardInput): ImageResponse {
   const hasDiscount = Boolean(input.oldPrice && input.price && input.oldPrice > input.price);
   const discountPct = hasDiscount ? Math.round(((input.oldPrice! - input.price!) / input.oldPrice!) * 100) : 0;
 
+  // No product photo: don't pretend there's an image slot (a placeholder
+  // icon floating in a mostly-empty 65%-height panel looked broken,
+  // especially on "minimal"'s plain white background). Use a deliberate,
+  // typography-led layout instead — the product name is the visual anchor,
+  // filling the whole card properly.
+  if (!input.imageUrl) {
+    return new ImageResponse(
+      (
+        <div
+          style={{
+            width: "100%",
+            height: "100%",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "center",
+            gap: 56,
+            background: s.background,
+            fontFamily: "sans-serif",
+            padding: "88px 72px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
+            <span style={{ fontSize: 56 }}>🛍️</span>
+            <span style={{ fontSize: 32, color: s.accent, fontWeight: 700, letterSpacing: 3, textTransform: "uppercase" }}>
+              {input.brandName || "Post2Shop"}
+            </span>
+          </div>
+
+          <span
+            style={{
+              display: "flex",
+              fontSize: 92,
+              color: s.textColor,
+              fontWeight: s.fontWeight,
+              lineHeight: 1.15,
+              textTransform: s.uppercase ? "uppercase" : "none",
+            }}
+          >
+            {input.productName}
+          </span>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            {hasDiscount && (
+              <div
+                style={{
+                  display: "flex",
+                  alignSelf: "flex-start",
+                  background: s.badgeBg,
+                  color: s.badgeText,
+                  borderRadius: 999,
+                  padding: "12px 28px",
+                  fontSize: 30,
+                  fontWeight: 800,
+                }}
+              >
+                -{discountPct}%
+              </div>
+            )}
+            <div style={{ display: "flex", alignItems: "baseline", gap: 24 }}>
+              {input.price !== null && (
+                <span style={{ fontSize: 72, color: s.accent, fontWeight: 800 }}>{formatPrice(input.price, input.currency)}</span>
+              )}
+              {hasDiscount && (
+                <span style={{ fontSize: 36, color: s.mutedColor, textDecoration: "line-through" }}>
+                  {formatPrice(input.oldPrice!, input.currency)}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      ),
+      { width: WIDTH, height: HEIGHT }
+    );
+  }
+
   return new ImageResponse(
     (
       <div
@@ -45,15 +120,15 @@ export function renderProductCard(input: CardInput): ImageResponse {
         }}
       >
         {/* Product image fills the top ~65% */}
-        <div style={{ display: "flex", width: "100%", height: "65%", position: "relative", background: "rgba(255,255,255,0.06)" }}>
-          {input.imageUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={input.imageUrl} alt="" width={WIDTH} height={Math.round(HEIGHT * 0.65)} style={{ objectFit: "cover", width: "100%", height: "100%" }} />
-          ) : (
-            <div style={{ display: "flex", width: "100%", height: "100%", alignItems: "center", justifyContent: "center" }}>
-              <span style={{ fontSize: 48, color: s.mutedColor }}>{input.brandName || "Post2Shop"}</span>
-            </div>
-          )}
+        <div style={{ display: "flex", width: "100%", height: "65%", position: "relative" }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={input.imageUrl}
+            alt=""
+            width={WIDTH}
+            height={Math.round(HEIGHT * 0.65)}
+            style={{ objectFit: "cover", width: "100%", height: "100%" }}
+          />
 
           {hasDiscount && (
             <div
