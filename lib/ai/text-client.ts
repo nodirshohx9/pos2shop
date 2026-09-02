@@ -1,4 +1,11 @@
 import type { ResolvedAiConfig } from "./settings";
+import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
+
+// No external AI call may wait forever — every fetch below is bounded by
+// this. On timeout the fetch is aborted and rejects, so callers' existing
+// try/catch (callTextAi, product-research.ts) fall back immediately instead
+// of hanging. Overridable via env for testing; 15s default per spec.
+const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 15_000;
 
 /**
  * Thin, provider-agnostic "ask for text" client used by both the website
@@ -23,34 +30,42 @@ export async function callTextAi(config: ResolvedAiConfig, systemPrompt: string,
 }
 
 async function callAnthropic(apiKey: string, system: string, user: string): Promise<string> {
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({
-      model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5",
-      max_tokens: 1024,
-      system,
-      messages: [{ role: "user", content: user }],
-    }),
-  });
+  const res = await fetchWithTimeout(
+    "https://api.anthropic.com/v1/messages",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5",
+        max_tokens: 1024,
+        system,
+        messages: [{ role: "user", content: user }],
+      }),
+    },
+    AI_TIMEOUT_MS
+  );
   if (!res.ok) throw new Error(`Anthropic ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = (await res.json()) as { content?: Array<{ type: string; text?: string }> };
   return json.content?.find((b) => b.type === "text")?.text ?? "";
 }
 
 async function callOpenAi(apiKey: string, system: string, user: string): Promise<string> {
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model: process.env.OPENAI_TEXT_MODEL || "gpt-4o-mini",
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      response_format: { type: "json_object" },
-    }),
-  });
+  const res = await fetchWithTimeout(
+    "https://api.openai.com/v1/chat/completions",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: process.env.OPENAI_TEXT_MODEL || "gpt-4o-mini",
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user },
+        ],
+        response_format: { type: "json_object" },
+      }),
+    },
+    AI_TIMEOUT_MS
+  );
   if (!res.ok) throw new Error(`OpenAI ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   return json.choices?.[0]?.message?.content ?? "";
@@ -62,21 +77,57 @@ export function geminiModel(): string {
 
 async function callGemini(apiKey: string, system: string, user: string): Promise<string> {
   const model = geminiModel();
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: user }] }],
-      // thinkingBudget: 0 skips the model's extended "thinking" pass — this
-      // is structured-output generation, not a reasoning task, so we trade
-      // that off for lower latency (a "thinking" pass added ~2s in testing).
-      generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingBudget: 0 } },
-    }),
-  });
+  const res = await fetchWithTimeout(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts: [{ text: user }] }],
+        // thinkingBudget: 0 skips the model's extended "thinking" pass — this
+        // is structured-output generation, not a reasoning task, so we trade
+        // that off for lower latency (a "thinking" pass added ~2s in testing).
+        generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingBudget: 0 } },
+      }),
+    },
+    AI_TIMEOUT_MS
+  );
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+}
+
+/**
+ * Minimal, cheap connectivity check for `npm run ai:check` — a tiny prompt
+ * with a small output cap so it barely consumes any tokens. Never throws;
+ * reports success/failure + latency + a safe (key-free) error message.
+ */
+export async function pingGemini(apiKey: string): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+  const model = geminiModel();
+  const start = Date.now();
+  try {
+    const res = await fetchWithTimeout(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: "Reply with exactly one word: OK" }] }],
+          generationConfig: { maxOutputTokens: 5, thinkingConfig: { thinkingBudget: 0 } },
+        }),
+      },
+      AI_TIMEOUT_MS
+    );
+    const latencyMs = Date.now() - start;
+    if (!res.ok) {
+      return { ok: false, latencyMs, error: `HTTP ${res.status}: ${(await res.text()).slice(0, 300)}` };
+    }
+    await res.json();
+    return { ok: true, latencyMs };
+  } catch (err) {
+    return { ok: false, latencyMs: Date.now() - start, error: (err as Error).message };
+  }
 }
 
 /**
@@ -90,15 +141,19 @@ async function callGemini(apiKey: string, system: string, user: string): Promise
  */
 export async function callGeminiWithSearch(apiKey: string, prompt: string): Promise<string> {
   const model = geminiModel();
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      tools: [{ google_search: {} }],
-      generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
-    }),
-  });
+  const res = await fetchWithTimeout(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        tools: [{ google_search: {} }],
+        generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
+      }),
+    },
+    AI_TIMEOUT_MS
+  );
   if (!res.ok) throw new Error(`Gemini(search) ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
@@ -107,14 +162,18 @@ export async function callGeminiWithSearch(apiKey: string, prompt: string): Prom
 /** Plain (non-grounded) Gemini text call — used as the research fallback. */
 export async function callGeminiPlain(apiKey: string, prompt: string): Promise<string> {
   const model = geminiModel();
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
-    }),
-  });
+  const res = await fetchWithTimeout(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
+      }),
+    },
+    AI_TIMEOUT_MS
+  );
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";

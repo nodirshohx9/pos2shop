@@ -1,7 +1,16 @@
 import { getResolvedAiConfig } from "./settings";
 import { callGeminiPlain, callGeminiWithSearch } from "./text-client";
 import { extractSellerFacts, sanitizeMarketingList } from "./marketing-guardrails";
+import { withTimeout } from "@/lib/telegram/with-timeout";
 import type { Lang } from "@/lib/telegram/i18n";
+
+// Research is entirely optional — it must never hold up the rest of
+// generation. Each individual Gemini call already has its own 15s hard
+// fetch timeout (lib/ai/text-client.ts); this is the tighter OVERALL budget
+// for the research step (which may attempt grounded search, then fall back
+// to a plain call) — whichever fires first, the caller always gets an
+// answer (real facts, or an empty result) within this window.
+const RESEARCH_TIMEOUT_MS = Number(process.env.RESEARCH_TIMEOUT_MS) || 10_000;
 
 export interface ProductResearchInput {
   productName: string;
@@ -110,6 +119,7 @@ class GeminiProductResearchProvider {
 }
 
 export async function researchProduct(input: ProductResearchInput): Promise<ProductResearchResult> {
+  const start = Date.now();
   console.log(`[research] started for "${input.productName}"`);
   const config = await getResolvedAiConfig();
 
@@ -119,11 +129,21 @@ export async function researchProduct(input: ProductResearchInput): Promise<Prod
       : new MockProductResearchProvider();
 
   try {
-    const result = await provider.research(input);
-    console.log(`[research] completed (provider=${result.provider}, facts=${result.facts.length}, ambiguous=${result.ambiguous})`);
+    // Race against the overall research budget — if the provider hasn't
+    // answered by then, proceed with no research at all rather than block
+    // the whole product post on it. Research is optional; a seller's post
+    // must never wait on it.
+    const result = await withTimeout(provider.research(input), RESEARCH_TIMEOUT_MS, null);
+    if (result === null) {
+      console.warn(`[research] timed out after ${RESEARCH_TIMEOUT_MS}ms, continuing without research +${Date.now() - start}ms`);
+      return { ...EMPTY_RESULT, provider: "none" };
+    }
+    console.log(
+      `[research] completed (provider=${result.provider}, facts=${result.facts.length}, ambiguous=${result.ambiguous}) +${Date.now() - start}ms`
+    );
     return result;
   } catch (err) {
-    console.error("[research] unexpected failure, continuing without research:", (err as Error).message);
+    console.error(`[research] unexpected failure, continuing without research (+${Date.now() - start}ms):`, (err as Error).message);
     return { ...EMPTY_RESULT, provider: "none" };
   }
 }

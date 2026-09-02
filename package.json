@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "webhook:set": "node scripts/set-telegram-webhook.mjs",
     "telegram": "tsx scripts/telegram-poll.ts",
-    "telegram:bench": "tsx scripts/telegram-bench.ts"
+    "telegram:bench": "tsx scripts/telegram-bench.ts",
+    "ai:check": "tsx scripts/ai-check.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.5",

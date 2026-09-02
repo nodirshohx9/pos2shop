@@ -2,7 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { inlineKeyboard, sendMessage } from "./api";
 import { generateAndSaveWebsiteCopy } from "@/lib/ai/website-generator";
 import { generateTelegramPost } from "./post-generation";
-import { sendPreview } from "./post-composer";
+import { reportGenerationOutcome, sendPreview } from "./post-composer";
+import { startGenerationTimer } from "./generation-timer";
 import { publicProductUrl, TELEGRAM_POST_STYLES } from "@/lib/constants";
 import { setSession } from "./session";
 import { t, type Lang } from "./i18n";
@@ -96,14 +97,22 @@ export async function handleLibraryStyleCallback(db: SupabaseClient, productId: 
     await sendMessage(chatId, t(lang, "productCard.notFound"));
     return;
   }
+  const timer = startGenerationTimer();
   await sendMessage(chatId, t(lang, "composer.generating"));
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-  const post = await generateTelegramPost(db, product, style, lang, appUrl);
 
-  // Reuse the exact same preview + button set as the main composer flow
-  // (Publish / Edit / Regenerate Text / Regenerate Preview / Change Style /
-  // Cancel) so a post generated from a saved product behaves identically.
-  await sendPreview(chatId, lang, post);
+  try {
+    const post = await generateTelegramPost(db, product, style, lang, appUrl, undefined, undefined, timer);
+    timer.mark("telegram preview send started");
+    // Reuse the exact same preview + button set as the main composer flow
+    // (Publish / Edit / Regenerate Text / Regenerate Preview / Change Style /
+    // Cancel) so a post generated from a saved product behaves identically.
+    await sendPreview(chatId, lang, post);
+    timer.mark("telegram preview sent");
+    timer.mark("completed");
+  } catch (err) {
+    await reportGenerationOutcome(chatId, lang, timer, err);
+  }
 }
 
 export async function handleAskDeleteCallback(db: SupabaseClient, productId: string, chatId: number, telegramUserId: number, lang: Lang) {

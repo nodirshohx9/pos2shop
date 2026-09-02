@@ -3,7 +3,14 @@ import { inlineKeyboard, sendMessage, sendPhoto } from "./api";
 import { getSession, setSession, clearSession } from "./session";
 import { resolveMessagePhotoUrl } from "./photo-utils";
 import { upsertManualProduct } from "@/lib/products/manual";
-import { generateTelegramPost, publishTelegramPost } from "./post-generation";
+import {
+  findStaleGeneration,
+  generateTelegramPost,
+  GenerationCancelledError,
+  GenerationFailedError,
+  publishTelegramPost,
+} from "./post-generation";
+import { startGenerationTimer } from "./generation-timer";
 import { t, type Lang, type MessageKey } from "./i18n";
 import { TELEGRAM_POST_STYLES } from "@/lib/constants";
 import type { PostDraft, PostEditField } from "./session";
@@ -43,6 +50,23 @@ function styleKeyboard(prefix: string) {
 }
 
 export async function startPostComposer(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
+  // Stale-generation recovery: if an earlier attempt got stuck (a crash, a
+  // dev-server restart, or a Gemini call that hung before timeouts existed)
+  // and its telegram_posts row has sat in "generating" for 2+ minutes,
+  // don't silently start a fresh draft on top of it or leave it invisible —
+  // offer to recover it.
+  const stale = await findStaleGeneration(db, telegramUserId);
+  if (stale) {
+    await sendMessage(chatId, t(lang, "composer.staleGeneration"), {
+      replyMarkup: inlineKeyboard([
+        [{ text: t(lang, "composer.retryBtn"), callback_data: `post:retry:${stale.id}` }],
+        [{ text: t(lang, "composer.editBtn"), callback_data: `post:editmenu:${stale.id}` }],
+        [{ text: t(lang, "composer.cancelBtn"), callback_data: `post:cancel:${stale.id}` }],
+      ]),
+    });
+    return;
+  }
+
   await setSession(db, telegramUserId, { state: "awaiting_post_image", data: { postDraft: {} } });
   await sendMessage(chatId, t(lang, "composer.intro"));
   await sendMessage(chatId, t(lang, "composer.askImage"));
@@ -367,6 +391,40 @@ async function applyEditAndRegenerate(
   await regenerateAndSend(db, chatId, telegramUserId, lang, product as Product, post.style, post.id);
 }
 
+/**
+ * Shared failure handling for every call site that runs generateTelegramPost
+ * directly (the main composer flow, and "📢 Telegram Post" from a saved
+ * product in product-library.ts) — the seller must NEVER be left with
+ * nothing after "✨ Mahsulot tayyorlanmoqda...", whichever caller it was.
+ */
+export async function reportGenerationOutcome(
+  chatId: number,
+  lang: Lang,
+  timer: { id: number },
+  err: unknown
+): Promise<void> {
+  if (err instanceof GenerationCancelledError) {
+    // The seller already got a cancellation reply from /cancel — send nothing further.
+    return;
+  }
+  if (err instanceof GenerationFailedError) {
+    console.error(`[generation#${timer.id}] unrecoverable, offering retry:`, err.message);
+    await sendMessage(chatId, t(lang, "composer.generationFailed"), {
+      replyMarkup: inlineKeyboard([
+        [{ text: t(lang, "composer.retryBtn"), callback_data: `post:retry:${err.postId}` }],
+        [{ text: t(lang, "composer.editDataBtn"), callback_data: `post:editmenu:${err.postId}` }],
+        [{ text: t(lang, "composer.cancelBtn"), callback_data: `post:cancel:${err.postId}` }],
+      ]),
+    });
+    return;
+  }
+  // Truly unexpected (not even GenerationFailedError, e.g. a bug outside
+  // generateTelegramPost's own try/catch) — still never leave the seller
+  // with nothing but the loading message.
+  console.error(`[generation#${timer.id}] unexpected error outside generation pipeline:`, (err as Error).message);
+  await sendMessage(chatId, t(lang, "composer.generationFailed"));
+}
+
 async function regenerateAndSend(
   db: SupabaseClient,
   chatId: number,
@@ -377,10 +435,19 @@ async function regenerateAndSend(
   existingPostId?: string,
   options?: { text?: boolean; image?: boolean }
 ) {
+  const timer = startGenerationTimer();
   await sendMessage(chatId, t(lang, "composer.generating"));
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-  const post = await generateTelegramPost(db, product, style, lang, appUrl, existingPostId, options);
-  await sendPreview(chatId, lang, post);
+
+  try {
+    const post = await generateTelegramPost(db, product, style, lang, appUrl, existingPostId, options, timer);
+    timer.mark("telegram preview send started");
+    await sendPreview(chatId, lang, post);
+    timer.mark("telegram preview sent");
+    timer.mark("completed");
+  } catch (err) {
+    await reportGenerationOutcome(chatId, lang, timer, err);
+  }
 }
 
 export async function sendPreview(chatId: number, lang: Lang, post: TelegramPost) {
@@ -397,10 +464,11 @@ export async function sendPreview(chatId: number, lang: Lang, post: TelegramPost
     [{ text: t(lang, "composer.cancelBtn"), callback_data: `post:cancel:${post.id}` }],
   ];
 
+  const caption = post.caption ?? "";
   if (post.preview_image_url) {
-    await sendPhoto(chatId, post.preview_image_url, { caption: post.caption, replyMarkup: inlineKeyboard(buttons) });
+    await sendPhoto(chatId, post.preview_image_url, { caption, replyMarkup: inlineKeyboard(buttons) });
   } else {
-    await sendMessage(chatId, post.caption, { replyMarkup: inlineKeyboard(buttons) });
+    await sendMessage(chatId, caption, { replyMarkup: inlineKeyboard(buttons) });
   }
 }
 
@@ -568,6 +636,22 @@ export async function handleSetStyleCallback(db: SupabaseClient, postId: string,
 
   const { data: product } = await db.from("products").select("*, product_images(*)").eq("id", post.product_id).single();
   await regenerateAndSend(db, chatId, telegramUserId, lang, product as Product, style, postId);
+}
+
+/** "🔄 Try Again" — from either the stale-generation recovery message or the generation-failed message. Reuses the same row (postId) so it's a regenerate, not a new post. */
+export async function handleRetryCallback(db: SupabaseClient, postId: string, chatId: number, telegramUserId: number, lang: Lang) {
+  const post = await loadOwnedPost(db, postId, telegramUserId);
+  if (!post) {
+    await sendMessage(chatId, t(lang, "productCard.notFound"));
+    return;
+  }
+
+  const { data: product } = await db.from("products").select("*, product_images(*)").eq("id", post.product_id).single();
+  if (!product) {
+    await sendMessage(chatId, t(lang, "productCard.notFound"));
+    return;
+  }
+  await regenerateAndSend(db, chatId, telegramUserId, lang, product as Product, post.style, postId);
 }
 
 const EDIT_FIELD_CODES: Record<string, PostEditField> = {

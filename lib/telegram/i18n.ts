@@ -620,6 +620,18 @@ const MESSAGES = {
     ru: "Пожалуйста, введите только число (например: 750000).",
     en: "Please enter numbers only (e.g. 750000).",
   },
+  "composer.staleGeneration": {
+    uz: "⚠️ Avvalgi urinish yakunlanmadi yoki muddati tugadi.",
+    ru: "⚠️ Предыдущая попытка не завершилась или истекла.",
+    en: "⚠️ The previous attempt didn't finish or expired.",
+  },
+  "composer.generationFailed": {
+    uz: "⚠️ Postni tayyorlashda xatolik yuz berdi.",
+    ru: "⚠️ Произошла ошибка при подготовке поста.",
+    en: "⚠️ Something went wrong while preparing your post.",
+  },
+  "composer.retryBtn": { uz: "🔄 Qayta urinish", ru: "🔄 Повторить", en: "🔄 Try Again" },
+  "composer.editDataBtn": { uz: "✏️ Ma'lumotlarni tahrirlash", ru: "✏️ Изменить данные", en: "✏️ Edit information" },
   "composer.nameRequired": {
     uz: "Mahsulot nomi kerak. Iltimos, nomini kiriting.",
     ru: "Название товара обязательно. Пожалуйста, введите название.",

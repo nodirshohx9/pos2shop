@@ -1,5 +1,15 @@
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { createDevStoreClient } from "./dev-store";
+import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
+
+// Every request the Supabase client makes goes through this — a real but
+// unreachable/overloaded database must never be able to hang a request
+// forever (this is what let a stuck DB write leave the Telegram bot on
+// "✨ Mahsulot tayyorlanmoqda..." indefinitely). Generous enough that a
+// genuinely slow-but-working production database still succeeds normally;
+// the tighter, dev-specific 3s budget for session/language lookups lives
+// in lib/telegram/session.ts on top of this.
+const DB_FETCH_TIMEOUT_MS = 10_000;
 
 // The exact placeholder values shipped in .env.example / a fresh .env.local
 // scaffold. Recognizing these lets us skip the network entirely instead of
@@ -99,6 +109,9 @@ export function createAdminClient() {
 
   return createSupabaseClient(url!, serviceKey!, {
     auth: { autoRefreshToken: false, persistSession: false },
+    global: {
+      fetch: (input, init) => fetchWithTimeout(String(input), init ?? {}, DB_FETCH_TIMEOUT_MS),
+    },
   });
 }
 

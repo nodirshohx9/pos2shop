@@ -40,10 +40,12 @@ import {
   handleEditFieldCallback as handlePostEditFieldCallback,
   handleInitialStyleCallback,
   handlePostCallback,
+  handleRetryCallback,
   handleSendToChannelCallback,
   handleSetStyleCallback,
   startPostComposer,
 } from "./post-composer";
+import { cancelActiveGeneration } from "./post-generation";
 import {
   handleAskDeleteCallback,
   handleDeleteCallback,
@@ -157,8 +159,13 @@ async function handlePrivateMessage(db: SupabaseClient, update: TgUpdate, timer:
   if (text === "/cancel") {
     // /cancel always works, from any state — but the message is
     // conversation-aware: cancelling an in-progress product post gets its
-    // own specific confirmation instead of the generic "Cancelled.".
+    // own specific confirmation instead of the generic "Cancelled.". Also
+    // best-effort marks any of the seller's own in-flight generations as
+    // cancelled (see cancelActiveGeneration) so a generation that finishes
+    // after this doesn't still land a stray preview message — the seller
+    // themselves is unblocked immediately either way.
     const session = await getSession(db, telegramUserId);
+    await cancelActiveGeneration(db, telegramUserId);
     if (session.state.startsWith("awaiting_post_")) {
       await clearSession(db, telegramUserId);
       await sendMessage(chatId, t(lang, "composer.cancelled"));
@@ -275,6 +282,8 @@ async function handleCallback(db: SupabaseClient, update: TgUpdate, timer: Retur
     await handlePostEditFieldCallback(db, id, extra, chatId, telegramUserId, lang);
   } else if (kind === "post" && action === "sendto" && id) {
     await handleSendToChannelCallback(db, id, chatId, telegramUserId, lang);
+  } else if (kind === "post" && action === "retry" && id) {
+    await handleRetryCallback(db, id, chatId, telegramUserId, lang);
   } else if (kind === "post" && id) {
     await handlePostCallback(db, action, id, chatId, telegramUserId, lang);
   }

@@ -3,6 +3,7 @@ import { generateTelegramCaption } from "@/lib/ai/telegram-caption-generator";
 import { getImageForTelegramPost } from "@/lib/ai/image-provider";
 import { researchProduct } from "@/lib/ai/product-research";
 import { sendMessage, sendPhoto } from "./api";
+import { startGenerationTimer, type GenerationTimer } from "./generation-timer";
 import type { Product, TelegramPost, TelegramPostStyle } from "@/types";
 import type { Lang } from "./i18n";
 
@@ -11,17 +12,31 @@ import type { Lang } from "./i18n";
 // caption) + a follow-up text message with the rest.
 const TELEGRAM_PHOTO_CAPTION_LIMIT = 1024;
 
-/**
- * Generates a Telegram post (caption + preview image) for a product and
- * upserts the telegram_posts row. Used by both the bot's post-composer
- * conversation and the /create/telegram web form, so "regenerate" /
- * "change style" behave identically everywhere.
- *
- * Product research (lib/ai/product-research.ts) only runs once per product
- * and is cached on products.researched_facts — regenerating a caption or
- * switching styles reuses it instead of paying for another Gemini call
- * every time.
- */
+// A "generating" row older than this is considered abandoned — the process
+// that was working on it crashed, timed out some other way, or the dev
+// server restarted mid-generation. Never leave the seller reading "already
+// generating" forever; see findStaleGeneration()/recoverStaleGeneration().
+export const STALE_GENERATION_MS = 2 * 60 * 1000;
+
+/** Set on telegram_posts.error when /cancel interrupts an in-flight generation. */
+export const CANCELLED_BY_USER = "CANCELLED_BY_USER";
+
+/** Thrown by generateTelegramPost() when the seller cancelled while it was running — callers must not send a preview. */
+export class GenerationCancelledError extends Error {
+  constructor() {
+    super("Generation was cancelled by the user.");
+    this.name = "GenerationCancelledError";
+  }
+}
+
+/** Thrown when generation could not produce a usable post at all (last resort — every AI/image step already has its own fallback). Carries the post id so the caller can offer Retry/Edit/Cancel on that exact row. */
+export class GenerationFailedError extends Error {
+  constructor(message: string, public readonly postId: string) {
+    super(message);
+    this.name = "GenerationFailedError";
+  }
+}
+
 export interface GenerateOptions {
   /** Regenerate the caption text. Default true. */
   text?: boolean;
@@ -29,6 +44,33 @@ export interface GenerateOptions {
   image?: boolean;
 }
 
+/**
+ * Generates a Telegram post (caption + preview image) for a product and
+ * upserts the telegram_posts row. Used by both the bot's post-composer
+ * conversation and the /create/telegram web form, so "regenerate" /
+ * "change style" behave identically everywhere.
+ *
+ * Reliability guarantees (this function must ALWAYS terminate — it used to
+ * be able to hang indefinitely if Gemini's fetch stalled):
+ *  - A telegram_posts row is created/updated to status="generating" with
+ *    generation_started_at BEFORE any slow work starts, for both a
+ *    brand-new post and a regenerate — so a stuck/crashed attempt is always
+ *    a real, detectable row (see findStaleGeneration()).
+ *  - Research (lib/ai/product-research.ts) and every AI/image provider call
+ *    already have their own hard timeouts and fall back to
+ *    deterministic/local alternatives internally — this function's own
+ *    try/catch/finally is a LAST-RESORT safety net, only reached if
+ *    something genuinely unexpected throws (e.g. a DB write failure).
+ *  - On that last-resort failure, the row is marked status="failed" and a
+ *    GenerationFailedError(postId) is thrown — never left in "generating".
+ *  - If /cancel marked this same row CANCELLED_BY_USER while we were
+ *    working, we don't clobber that back to "ready" — we throw
+ *    GenerationCancelledError so the caller sends nothing further.
+ *
+ * Product research only runs once per product and is cached on
+ * products.researched_facts — regenerating a caption or switching styles
+ * reuses it instead of paying for another Gemini call every time.
+ */
 export async function generateTelegramPost(
   db: SupabaseClient,
   product: Product,
@@ -36,117 +78,223 @@ export async function generateTelegramPost(
   language: Lang,
   appUrl: string,
   existingPostId?: string,
-  options?: GenerateOptions
+  options?: GenerateOptions,
+  timer: GenerationTimer = startGenerationTimer()
 ): Promise<TelegramPost> {
   const wantText = options?.text ?? true;
   const wantImage = options?.image ?? true;
-  console.log(`[post] generating for product ${product.id} (style=${style}, existing=${Boolean(existingPostId)}, text=${wantText}, image=${wantImage})`);
+  timer.mark("started");
+  console.log(
+    `[generation#${timer.id}] generating for product ${product.id} (style=${style}, existing=${Boolean(existingPostId)}, text=${wantText}, image=${wantImage})`
+  );
 
+  const nowIso = new Date().toISOString();
+  let postId = existingPostId ?? null;
   let existingPost: TelegramPost | null = null;
-  if (existingPostId) {
-    await db.from("telegram_posts").update({ status: "generating" }).eq("id", existingPostId);
+
+  if (postId) {
+    await db.from("telegram_posts").update({ status: "generating", generation_started_at: nowIso, error: null }).eq("id", postId);
     if (!wantText || !wantImage) {
-      const { data } = await db.from("telegram_posts").select("*").eq("id", existingPostId).single();
+      const { data } = await db.from("telegram_posts").select("*").eq("id", postId).single();
       existingPost = data as TelegramPost;
     }
+  } else {
+    // First-ever generation for this product — create the row immediately,
+    // before any AI/image work, so there's always a persisted "generating"
+    // marker to recover from if this process dies mid-flight.
+    const { data, error } = await db
+      .from("telegram_posts")
+      .insert({
+        product_id: product.id,
+        shop_id: product.shop_id,
+        style,
+        language,
+        caption: null,
+        status: "generating",
+        generation_started_at: nowIso,
+      })
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message ?? "Failed to start generation.");
+    postId = (data as TelegramPost).id;
   }
 
-  let researchedFacts = product.researched_facts ?? [];
-  if (researchedFacts.length === 0 && !existingPostId) {
-    // First-ever generation for this product — research once, cache the
-    // result on the product row so later regenerate/style-change calls
-    // (which land here with existingPostId set) skip straight past this.
-    const research = await researchProduct({
-      productName: product.name,
-      color: product.colors[0] ?? null,
-      category: product.category,
-      language,
-      sellerDescription: product.description,
-      sellerDelivery: product.delivery_info,
-    });
-    researchedFacts = research.facts;
-    if (researchedFacts.length > 0) {
-      await db.from("products").update({ researched_facts: researchedFacts }).eq("id", product.id);
+  try {
+    timer.mark("product loaded");
+
+    let researchedFacts = product.researched_facts ?? [];
+    if (researchedFacts.length === 0 && !existingPostId) {
+      // Research is entirely optional — researchProduct() has its own 10s
+      // budget and never throws upward; a timeout/failure just means we
+      // continue with the seller's own information.
+      timer.mark("research started");
+      const research = await researchProduct({
+        productName: product.name,
+        color: product.colors[0] ?? null,
+        category: product.category,
+        language,
+        sellerDescription: product.description,
+        sellerDelivery: product.delivery_info,
+      });
+      timer.mark("research completed");
+      researchedFacts = research.facts;
+      if (researchedFacts.length > 0) {
+        await db.from("products").update({ researched_facts: researchedFacts }).eq("id", product.id);
+      }
     }
-  }
 
-  console.log("[post] product data complete");
+    const image = product.product_images?.[0]?.image_url ?? null;
 
-  const image = product.product_images?.[0]?.image_url ?? null;
+    timer.mark(wantText ? "gemini caption started" : "gemini caption skipped (cached)");
+    timer.mark(wantImage ? "preview renderer started" : "preview renderer skipped (cached)");
 
-  const [captionResult, imageUrl] = await Promise.all([
-    wantText
-      ? generateTelegramCaption({
-          productName: product.name,
-          price: product.price,
-          oldPrice: product.old_price,
-          currency: product.currency,
-          description: product.description,
-          sizes: product.sizes,
-          colors: product.colors,
-          delivery: product.delivery_info,
-          sellerContact: product.seller_contact,
-          category: product.category,
-          brandName: product.brand_name,
-          researchedFacts,
-          selectedStyle: style,
-          language,
-        })
-      : Promise.resolve({
-          headline: existingPost?.headline ?? "",
-          caption: existingPost?.caption ?? "",
-          hashtags: existingPost?.hashtags ?? [],
-          style,
-          provider: "cached",
-        }),
-    wantImage
-      ? getImageForTelegramPost(
-          {
-            productImageUrl: image,
+    const captionPromise = (
+      wantText
+        ? generateTelegramCaption({
             productName: product.name,
-            brandName: product.brand_name,
             price: product.price,
             oldPrice: product.old_price,
             currency: product.currency,
+            description: product.description,
+            sizes: product.sizes,
+            colors: product.colors,
+            delivery: product.delivery_info,
+            sellerContact: product.seller_contact,
+            category: product.category,
+            brandName: product.brand_name,
+            researchedFacts,
+            selectedStyle: style,
+            language,
+          })
+        : Promise.resolve({
+            headline: existingPost?.headline ?? "",
+            caption: existingPost?.caption ?? "",
+            hashtags: existingPost?.hashtags ?? [],
             style,
-          },
-          appUrl
-        ).then((r) => r.url)
-      : Promise.resolve(existingPost?.preview_image_url ?? null),
-  ]);
-  console.log(`[preview] generated (text=${wantText}, image=${wantImage}, caption provider=${captionResult.provider})`);
+            provider: "cached",
+          })
+    ).then((result) => {
+      timer.mark("gemini caption completed");
+      return result;
+    });
 
-  await db.from("generation_jobs").insert({
-    product_id: product.id,
-    job_type: "telegram_caption",
-    status: "ready",
-    provider: captionResult.provider,
-    input: { style, language, researchedFacts },
-    output: captionResult,
-    completed_at: new Date().toISOString(),
-  });
+    const imagePromise = (
+      wantImage
+        ? getImageForTelegramPost(
+            {
+              productImageUrl: image,
+              productName: product.name,
+              brandName: product.brand_name,
+              price: product.price,
+              oldPrice: product.old_price,
+              currency: product.currency,
+              style,
+            },
+            appUrl
+          ).then((r) => r.url)
+        : Promise.resolve(existingPost?.preview_image_url ?? null)
+    ).then((url) => {
+      timer.mark("preview renderer completed");
+      return url;
+    });
 
-  const patch = {
-    product_id: product.id,
-    shop_id: product.shop_id,
-    style,
-    language,
-    headline: captionResult.headline,
-    caption: captionResult.caption,
-    hashtags: captionResult.hashtags,
-    preview_image_url: imageUrl,
-    status: "ready" as const,
-  };
+    const [captionResult, imageUrl] = await Promise.all([captionPromise, imagePromise]);
 
-  if (existingPostId) {
-    const { data, error } = await db.from("telegram_posts").update(patch).eq("id", existingPostId).select("*").single();
-    if (error || !data) throw new Error(error?.message ?? "Failed to update Telegram post.");
+    await db.from("generation_jobs").insert({
+      product_id: product.id,
+      job_type: "telegram_caption",
+      status: "ready",
+      provider: captionResult.provider,
+      input: { style, language, researchedFacts },
+      output: captionResult,
+      completed_at: new Date().toISOString(),
+    });
+
+    // Cancellation guard: /cancel may have marked this exact row
+    // CANCELLED_BY_USER while we were awaiting the AI/image calls above —
+    // if so, don't overwrite that back to "ready", and tell the caller not
+    // to send a preview for a flow the seller already walked away from.
+    const { data: liveRow } = await db.from("telegram_posts").select("status, error").eq("id", postId).maybeSingle();
+    if (liveRow?.status === "failed" && liveRow?.error === CANCELLED_BY_USER) {
+      throw new GenerationCancelledError();
+    }
+
+    const patch = {
+      product_id: product.id,
+      shop_id: product.shop_id,
+      style,
+      language,
+      headline: captionResult.headline,
+      caption: captionResult.caption,
+      hashtags: captionResult.hashtags,
+      preview_image_url: imageUrl,
+      status: "ready" as const,
+      error: null,
+    };
+
+    const { data, error } = await db.from("telegram_posts").update(patch).eq("id", postId).select("*").single();
+    if (error || !data) throw new Error(error?.message ?? "Failed to save the generated post.");
+
+    timer.mark("completed");
     return data as TelegramPost;
+  } catch (err) {
+    if (err instanceof GenerationCancelledError) {
+      console.log(`[generation#${timer.id}] cancelled by user`);
+      throw err;
+    }
+    const message = (err as Error).message;
+    console.error(`[generation#${timer.id}] failed:`, message);
+    await db
+      .from("telegram_posts")
+      .update({ status: "failed", error: "GENERATION_FAILED" })
+      .eq("id", postId)
+      .then(
+        () => {},
+        () => {}
+      );
+    throw new GenerationFailedError(message, postId);
   }
+}
 
-  const { data, error } = await db.from("telegram_posts").insert(patch).select("*").single();
-  if (error || !data) throw new Error(error?.message ?? "Failed to create Telegram post.");
-  return data as TelegramPost;
+/** A currently-"generating" telegram_posts row whose generation_started_at is older than STALE_GENERATION_MS. */
+export async function findStaleGeneration(db: SupabaseClient, telegramUserId: number): Promise<TelegramPost | null> {
+  const { data: shops } = await db.from("shops").select("id").eq("telegram_owner_id", telegramUserId);
+  const shopIds = (shops ?? []).map((s: { id: string }) => s.id);
+  if (shopIds.length === 0) return null;
+
+  const { data: rows } = await db
+    .from("telegram_posts")
+    .select("*")
+    .in("shop_id", shopIds)
+    .eq("status", "generating")
+    .order("created_at", { ascending: false })
+    .limit(5);
+
+  for (const row of (rows ?? []) as TelegramPost[]) {
+    if (!row.generation_started_at) continue;
+    if (Date.now() - new Date(row.generation_started_at).getTime() > STALE_GENERATION_MS) return row;
+  }
+  return null;
+}
+
+/**
+ * Best-effort /cancel support: marks any of this seller's currently
+ * "generating" rows as cancelled. The in-flight generateTelegramPost() call
+ * (if any) checks for this right before it would otherwise send a result —
+ * see the cancellation guard above — so the seller never receives a
+ * preview for a post they already cancelled out of, even though the
+ * original request/coroutine that's generating it can't be truly aborted
+ * from a separate incoming /cancel update.
+ */
+export async function cancelActiveGeneration(db: SupabaseClient, telegramUserId: number): Promise<void> {
+  const { data: shops } = await db.from("shops").select("id").eq("telegram_owner_id", telegramUserId);
+  const shopIds = (shops ?? []).map((s: { id: string }) => s.id);
+  if (shopIds.length === 0) return;
+
+  const { data: rows } = await db.from("telegram_posts").select("id").in("shop_id", shopIds).eq("status", "generating");
+  for (const row of (rows ?? []) as { id: string }[]) {
+    await db.from("telegram_posts").update({ status: "failed", error: CANCELLED_BY_USER }).eq("id", row.id);
+  }
 }
 
 export interface PublishResult {
@@ -182,6 +330,7 @@ export async function publishTelegramPost(db: SupabaseClient, postId: string, ch
   if (!post) return { ok: false, error: "CHANNEL_NOT_FOUND" };
   if (!channel || channel.status !== "active") return { ok: false, error: "CHANNEL_NOT_FOUND" };
   if (!post.preview_image_url) return { ok: false, error: "No preview image to publish." };
+  if (!post.caption) return { ok: false, error: "UNKNOWN" };
 
   try {
     let messageId: number;

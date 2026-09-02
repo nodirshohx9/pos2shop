@@ -1,6 +1,15 @@
 import { getResolvedAiConfig } from "./settings";
 import { buildPreviewCardUrl } from "@/lib/preview/preview-url";
+import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
+import { withTimeout } from "@/lib/telegram/with-timeout";
 import type { TelegramPostStyle } from "@/types";
+
+// Preview image generation must never hang the whole post: each AI image
+// provider's own fetch is bounded by this, and getImageForTelegramPost()
+// below additionally races the WHOLE provider attempt (including its own
+// internal retries/fallback logic) against the same budget, so a stuck
+// provider can never delay the fast, always-available template renderer.
+const IMAGE_TIMEOUT_MS = Number(process.env.IMAGE_TIMEOUT_MS) || 15_000;
 
 export interface ImageGenInput {
   productImageUrl: string | null;
@@ -65,11 +74,15 @@ export class OpenAiImageProvider implements ImageProvider {
         input.brandName ? ` by ${input.brandName}` : ""
       }, clean studio lighting, ${input.style.replace("_", " ")} style, no text, no watermark.`;
 
-      const res = await fetch("https://api.openai.com/v1/images/generations", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
-        body: JSON.stringify({ model: "gpt-image-1", prompt, size: "1024x1536", n: 1 }),
-      });
+      const res = await fetchWithTimeout(
+        "https://api.openai.com/v1/images/generations",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
+          body: JSON.stringify({ model: "gpt-image-1", prompt, size: "1024x1536", n: 1 }),
+        },
+        IMAGE_TIMEOUT_MS
+      );
       if (!res.ok) throw new Error(`OpenAI images ${res.status}`);
       const json = (await res.json()) as { data?: Array<{ url?: string; b64_json?: string }> };
       const url = json.data?.[0]?.url;
@@ -106,9 +119,22 @@ export async function getImageForTelegramPost(input: ImageGenInput, appUrl: stri
   else if (config.imageProvider === "gemini" && config.imageApiKey) provider = new GeminiImageProvider(config.imageApiKey);
   else if (config.imageProvider === "mock") provider = new MockImageProvider();
 
-  const url = await provider.generate(input, appUrl);
+  // Belt-and-suspenders: even though each provider's own fetch is bounded
+  // (see IMAGE_TIMEOUT_MS above), race the whole attempt too, so a provider
+  // that hangs for some other reason (e.g. stuck awaiting a slow DB read
+  // inside its own generate()) still can't delay the post past this budget
+  // — the always-available template renderer takes over instead.
+  const url = await withTimeout(
+    provider.generate(input, appUrl).catch((err) => {
+      console.error(`[preview] ${provider.name} image provider failed:`, (err as Error).message);
+      return null;
+    }),
+    IMAGE_TIMEOUT_MS,
+    null
+  );
   if (url) return { url, provider: provider.name };
 
+  if (provider !== template) console.warn(`[preview] falling back to template renderer (${provider.name} unavailable/timed out)`);
   const fallbackUrl = await template.generate(input, appUrl);
   return { url: fallbackUrl, provider: "template" };
 }

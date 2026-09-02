@@ -1,6 +1,11 @@
 import { timed } from "./perf";
+import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
 
 const TELEGRAM_API = "https://api.telegram.org";
+
+// No Telegram API call may hang forever — bounded so a network stall never
+// leaves the bot (or a caller awaiting it) stuck indefinitely.
+const TELEGRAM_TIMEOUT_MS = 10_000;
 
 function botToken(): string {
   const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -45,12 +50,16 @@ export function getMockOutbox(): MockOutboxEntry[] {
   return mockOutbox;
 }
 
-async function rawCall<T>(method: string, payload: Record<string, unknown>): Promise<T> {
-  const res = await fetch(`${TELEGRAM_API}/bot${botToken()}/${method}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+async function rawCall<T>(method: string, payload: Record<string, unknown>, timeoutMs = TELEGRAM_TIMEOUT_MS): Promise<T> {
+  const res = await fetchWithTimeout(
+    `${TELEGRAM_API}/bot${botToken()}/${method}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    timeoutMs
+  );
   const json = await res.json();
   if (!json.ok) {
     const err = new Error(`Telegram API ${method} failed: ${json.description ?? res.statusText}`) as Error & {
@@ -272,11 +281,18 @@ export async function getUpdates(offset: number, timeoutSeconds: number) {
       edited_channel_post?: unknown;
       callback_query?: unknown;
     }>
-  >("getUpdates", {
-    offset,
-    timeout: timeoutSeconds,
-    allowed_updates: ["message", "channel_post", "edited_channel_post", "callback_query"],
-  });
+  >(
+    "getUpdates",
+    {
+      offset,
+      timeout: timeoutSeconds,
+      allowed_updates: ["message", "channel_post", "edited_channel_post", "callback_query"],
+    },
+    // This request deliberately blocks on Telegram's end for up to
+    // timeoutSeconds — the default TELEGRAM_TIMEOUT_MS would abort it
+    // mid-poll. Give it that long plus a buffer for the round trip itself.
+    timeoutSeconds * 1000 + 10_000
+  );
 }
 
 export async function getWebhookInfo() {

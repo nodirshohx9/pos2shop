@@ -125,13 +125,15 @@ export interface TelegramPost {
   style: TelegramPostStyle;
   language: "uz" | "ru" | "en";
   headline: string | null;
-  caption: string;
+  caption: string | null;
   hashtags: string[];
   preview_image_url: string | null;
   telegram_message_id: number | null;
   status: TelegramPostStatus;
   error: string | null;
   created_at: string;
+  /** Set when status transitions to "generating" — used to detect a stale/stuck generation (see lib/telegram/post-generation.ts). */
+  generation_started_at: string | null;
   published_at: string | null;
 }
 
