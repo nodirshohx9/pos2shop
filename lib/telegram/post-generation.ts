@@ -79,7 +79,8 @@ export async function generateTelegramPost(
   appUrl: string,
   existingPostId?: string,
   options?: GenerateOptions,
-  timer: GenerationTimer = startGenerationTimer()
+  timer: GenerationTimer = startGenerationTimer(),
+  onProgress?: (percent: number) => void | Promise<void>
 ): Promise<TelegramPost> {
   const wantText = options?.text ?? true;
   const wantImage = options?.image ?? true;
@@ -87,6 +88,15 @@ export async function generateTelegramPost(
   console.log(
     `[generation#${timer.id}] generating for product ${product.id} (style=${style}, existing=${Boolean(existingPostId)}, text=${wantText}, image=${wantImage})`
   );
+
+  let lastProgress = -1;
+  const progress = async (percent: number) => {
+    if (percent <= lastProgress) return;
+    lastProgress = percent;
+    timer.mark(`progress ${percent}%`);
+    await onProgress?.(percent);
+  };
+  await progress(5);
 
   const nowIso = new Date().toISOString();
   let postId = existingPostId ?? null;
@@ -121,12 +131,42 @@ export async function generateTelegramPost(
 
   try {
     timer.mark("product loaded");
+    await progress(15);
+
+    const image = product.product_images?.[0]?.image_url ?? null;
+
+    // Image generation depends on neither research nor the caption — kick
+    // it off immediately so it runs fully in parallel with both, instead of
+    // waiting behind research like it used to. For the always-available
+    // template renderer this is free; it matters once a real image AI
+    // provider is configured.
+    timer.mark(wantImage ? "preview renderer started" : "preview renderer skipped (cached)");
+    const imagePromise = (
+      wantImage
+        ? getImageForTelegramPost(
+            {
+              productImageUrl: image,
+              productName: product.name,
+              brandName: product.brand_name,
+              price: product.price,
+              oldPrice: product.old_price,
+              currency: product.currency,
+              style,
+            },
+            appUrl
+          ).then((r) => r.url)
+        : Promise.resolve(existingPost?.preview_image_url ?? null)
+    ).then((url) => {
+      timer.mark("preview renderer completed");
+      return url;
+    });
 
     let researchedFacts = product.researched_facts ?? [];
     if (researchedFacts.length === 0 && !existingPostId) {
-      // Research is entirely optional — researchProduct() has its own 10s
-      // budget and never throws upward; a timeout/failure just means we
-      // continue with the seller's own information.
+      // Research is entirely optional — researchProduct() has its own
+      // (short) budget and never throws upward; a timeout/failure just
+      // means we continue with the seller's own information.
+      await progress(25);
       timer.mark("research started");
       const research = await researchProduct({
         productName: product.name,
@@ -142,12 +182,9 @@ export async function generateTelegramPost(
         await db.from("products").update({ researched_facts: researchedFacts }).eq("id", product.id);
       }
     }
-
-    const image = product.product_images?.[0]?.image_url ?? null;
+    await progress(50);
 
     timer.mark(wantText ? "gemini caption started" : "gemini caption skipped (cached)");
-    timer.mark(wantImage ? "preview renderer started" : "preview renderer skipped (cached)");
-
     const captionPromise = (
       wantText
         ? generateTelegramCaption({
@@ -178,27 +215,8 @@ export async function generateTelegramPost(
       return result;
     });
 
-    const imagePromise = (
-      wantImage
-        ? getImageForTelegramPost(
-            {
-              productImageUrl: image,
-              productName: product.name,
-              brandName: product.brand_name,
-              price: product.price,
-              oldPrice: product.old_price,
-              currency: product.currency,
-              style,
-            },
-            appUrl
-          ).then((r) => r.url)
-        : Promise.resolve(existingPost?.preview_image_url ?? null)
-    ).then((url) => {
-      timer.mark("preview renderer completed");
-      return url;
-    });
-
     const [captionResult, imageUrl] = await Promise.all([captionPromise, imagePromise]);
+    await progress(90);
 
     await db.from("generation_jobs").insert({
       product_id: product.id,
@@ -235,6 +253,7 @@ export async function generateTelegramPost(
     const { data, error } = await db.from("telegram_posts").update(patch).eq("id", postId).select("*").single();
     if (error || !data) throw new Error(error?.message ?? "Failed to save the generated post.");
 
+    await progress(100);
     timer.mark("completed");
     return data as TelegramPost;
   } catch (err) {

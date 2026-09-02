@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { inlineKeyboard, sendMessage, sendPhoto } from "./api";
+import { editMessageText, inlineKeyboard, sendMessage, sendPhoto } from "./api";
 import { getSession, setSession, clearSession } from "./session";
 import { resolveMessagePhotoUrl } from "./photo-utils";
+import { extractProduct } from "@/lib/ai";
 import { upsertManualProduct } from "@/lib/products/manual";
 import {
   findStaleGeneration,
@@ -67,74 +68,98 @@ export async function startPostComposer(db: SupabaseClient, chatId: number, tele
     return;
   }
 
-  await setSession(db, telegramUserId, { state: "awaiting_post_image", data: { postDraft: {} } });
+  await setSession(db, telegramUserId, { state: "awaiting_post_input", data: { postDraft: {} } });
   await sendMessage(chatId, t(lang, "composer.intro"));
-  await sendMessage(chatId, t(lang, "composer.askImage"));
 }
 
-/** Handles a photo message while composing a post. Returns true if it consumed the message. */
+/**
+ * Merges whatever extractProduct() (lib/ai/extract.ts — the same
+ * deterministic, zero-network parser used for channel-post ingestion) finds
+ * in a free-text caption into the draft. Never overwrites a field the
+ * seller already gave with nothing — only fills gaps.
+ */
+/**
+ * extractProduct() guesses the "name" from the first non-empty line,
+ * whatever it is — fine for a real channel-post caption (which always
+ * leads with the product name), but a seller here might send a message
+ * that's JUST a price or delivery note first. Reject a "name" that's
+ * really just digits/currency with nothing else, so that still correctly
+ * falls through to the explicit "what's the name?" follow-up instead of
+ * silently using "850000 so'm" as the product name.
+ */
+function looksLikeRealName(name: string): boolean {
+  if (!name) return false;
+  const withoutNumbersAndCurrency = name
+    .replace(/[\d.,\s]/g, "")
+    .replace(/\b(so'?m|сум|uzs|usd|eur|rub)\b/gi, "")
+    .replace(/[$€₽]/g, "");
+  return withoutNumbersAndCurrency.trim().length >= 3;
+}
+
+function mergeParsedIntoDraft(draft: PostDraft, text: string): PostDraft {
+  if (!text.trim()) return draft;
+  const parsed = extractProduct(text);
+  const parsedName = looksLikeRealName(parsed.name) ? parsed.name : undefined;
+  return {
+    ...draft,
+    name: draft.name || parsedName,
+    price: draft.price ?? parsed.price ?? undefined,
+    oldPrice: draft.oldPrice ?? parsed.oldPrice ?? undefined,
+    colors: draft.colors?.length ? draft.colors : parsed.colors,
+    sizes: draft.sizes?.length ? draft.sizes : parsed.sizes,
+    deliveryAvailable: draft.deliveryAvailable || parsed.deliveryAvailable,
+    delivery: draft.delivery || parsed.deliveryInfo || undefined,
+    sellerContact: draft.sellerContact || parsed.sellerContact || undefined,
+  };
+}
+
+/**
+ * Decides what happens after the seller's single combined message (or a
+ * fallback answer) is merged into the draft — this is the whole point of
+ * not asking step by step: only ask for whatever is STILL missing (just
+ * name, or just price, or neither), otherwise go straight to the style
+ * picker. Optional fields (color/size/delivery/contact) are used if found,
+ * silently skipped otherwise — the seller can always add them later via
+ * "✏️ Tahrirlash" on the generated post.
+ */
+async function proceedAfterInput(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang, draft: PostDraft) {
+  if (!draft.name || draft.name.trim().length < 2) {
+    await setSession(db, telegramUserId, { state: "awaiting_post_name", data: { postDraft: draft } });
+    await sendMessage(chatId, t(lang, "composer.askName"));
+    return;
+  }
+  if (draft.price === undefined || draft.price === null) {
+    await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: draft } });
+    await sendMessage(chatId, t(lang, "composer.askPrice"));
+    return;
+  }
+
+  // Both required fields are in — auto-fill a saved default contact if the
+  // seller didn't include one in their message, with no extra question.
+  let finalDraft = draft;
+  if (!finalDraft.sellerContact) {
+    const shop = await getSellerShop(db, telegramUserId);
+    if (shop?.telegram_username) finalDraft = { ...finalDraft, sellerContact: shop.telegram_username };
+  }
+
+  await setSession(db, telegramUserId, { state: "idle", data: { postDraft: finalDraft } });
+  await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
+}
+
+/** Handles a photo message while composing a post — the caption (if any) is parsed for every other field in one pass. Returns true if it consumed the message. */
 export async function handleComposerPhoto(db: SupabaseClient, message: TgMessage, lang: Lang): Promise<boolean> {
   const telegramUserId = message.from?.id;
   const chatId = message.chat.id;
   if (!telegramUserId) return false;
 
   const session = await getSession(db, telegramUserId);
-  if (session.state !== "awaiting_post_image") return false;
+  if (session.state !== "awaiting_post_input") return false;
 
   console.log("[post] image received");
   const imageUrl = await resolveMessagePhotoUrl(message);
-  await setSession(db, telegramUserId, {
-    state: "awaiting_post_name",
-    data: { postDraft: { ...session.data.postDraft, imageUrl: imageUrl ?? undefined } },
-  });
-  await sendMessage(chatId, t(lang, "composer.askName"));
+  const draft = mergeParsedIntoDraft(session.data.postDraft ?? {}, message.caption ?? "");
+  await proceedAfterInput(db, chatId, telegramUserId, lang, { ...draft, imageUrl: imageUrl ?? draft.imageUrl });
   return true;
-}
-
-async function askColor(chatId: number, lang: Lang) {
-  await sendMessage(chatId, t(lang, "composer.askColor"), {
-    replyMarkup: inlineKeyboard([[{ text: t(lang, "composer.skipBtn"), callback_data: "composer:skipcolor" }]]),
-  });
-}
-
-async function askSize(chatId: number, lang: Lang) {
-  await sendMessage(chatId, t(lang, "composer.askSize"), {
-    replyMarkup: inlineKeyboard([[{ text: t(lang, "composer.notApplicableBtn"), callback_data: "composer:skipsize" }]]),
-  });
-}
-
-async function askDeliveryYesNo(chatId: number, lang: Lang) {
-  await sendMessage(chatId, t(lang, "composer.askDeliveryYesNo"), {
-    replyMarkup: inlineKeyboard([
-      [
-        { text: t(lang, "composer.yesBtn"), callback_data: "composer:deliveryyes" },
-        { text: t(lang, "composer.noBtn"), callback_data: "composer:deliveryno" },
-      ],
-    ]),
-  });
-}
-
-async function askContact(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
-  // The caller always calls this right after moving the draft along (delivery
-  // yes/no) with state left at "idle" — flip to awaiting_post_contact here so
-  // a seller who ignores the Use/Change buttons and just types a contact
-  // directly (allowed by spec) is still captured by handleComposerText.
-  const session = await getSession(db, telegramUserId);
-  await setSession(db, telegramUserId, { state: "awaiting_post_contact", data: session.data });
-
-  const shop = await getSellerShop(db, telegramUserId);
-  if (shop?.telegram_username) {
-    await sendMessage(chatId, t(lang, "composer.usePreviousContact", shop.telegram_username), {
-      replyMarkup: inlineKeyboard([
-        [
-          { text: t(lang, "composer.useBtn"), callback_data: "composer:usecontact" },
-          { text: t(lang, "composer.changeContactBtn"), callback_data: "composer:changecontact" },
-        ],
-      ]),
-    });
-    return;
-  }
-  await sendMessage(chatId, t(lang, "composer.askContact"));
 }
 
 /**
@@ -151,38 +176,13 @@ async function handleComposerBack(
   draft: PostDraft
 ): Promise<boolean> {
   if (state === "awaiting_post_name") {
-    await setSession(db, telegramUserId, { state: "awaiting_post_image", data: { postDraft: draft } });
-    await sendMessage(chatId, t(lang, "composer.askImage"));
-    return true;
-  }
-  if (state === "awaiting_post_color") {
-    await setSession(db, telegramUserId, { state: "awaiting_post_name", data: { postDraft: draft } });
-    await sendMessage(chatId, t(lang, "composer.askName"));
-    return true;
-  }
-  if (state === "awaiting_post_size") {
-    await setSession(db, telegramUserId, { state: "awaiting_post_color", data: { postDraft: draft } });
-    await askColor(chatId, lang);
+    await setSession(db, telegramUserId, { state: "awaiting_post_input", data: { postDraft: draft } });
+    await sendMessage(chatId, t(lang, "composer.intro"));
     return true;
   }
   if (state === "awaiting_post_price") {
-    await setSession(db, telegramUserId, { state: "awaiting_post_size", data: { postDraft: draft } });
-    await askSize(chatId, lang);
-    return true;
-  }
-  if (state === "awaiting_post_delivery_details") {
-    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: draft } });
-    await askDeliveryYesNo(chatId, lang);
-    return true;
-  }
-  if (state === "awaiting_post_contact") {
-    if (draft.deliveryAvailable) {
-      await setSession(db, telegramUserId, { state: "awaiting_post_delivery_details", data: { postDraft: draft } });
-      await sendMessage(chatId, t(lang, "composer.askDeliveryDetails"));
-    } else {
-      await setSession(db, telegramUserId, { state: "idle", data: { postDraft: draft } });
-      await askDeliveryYesNo(chatId, lang);
-    }
+    await setSession(db, telegramUserId, { state: "awaiting_post_name", data: { postDraft: draft } });
+    await sendMessage(chatId, t(lang, "composer.askName"));
     return true;
   }
   return false;
@@ -205,13 +205,12 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
     if (await handleComposerBack(db, chatId, telegramUserId, lang, session.state, draft)) return true;
   }
 
-  if (session.state === "awaiting_post_image") {
-    if (isSkipToken(text)) {
-      await setSession(db, telegramUserId, { state: "awaiting_post_name", data: { postDraft: draft } });
-      await sendMessage(chatId, t(lang, "composer.askName"));
-      return true;
-    }
-    return false; // not a skip and not a photo — let the fallback explain what to do
+  if (session.state === "awaiting_post_input") {
+    // One message, everything at once — photo optional. extractProduct()
+    // pulls name/price/color/size/delivery/contact out of free text; only
+    // whatever's genuinely missing gets a follow-up question.
+    await proceedAfterInput(db, chatId, telegramUserId, lang, mergeParsedIntoDraft(draft, text));
+    return true;
   }
 
   if (session.state === "awaiting_post_name") {
@@ -225,31 +224,7 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
       await sendMessage(chatId, t(lang, "connect.nameTooShort"));
       return true;
     }
-    await setSession(db, telegramUserId, { state: "awaiting_post_color", data: { postDraft: { ...draft, name: text } } });
-    await askColor(chatId, lang);
-    return true;
-  }
-
-  if (session.state === "awaiting_post_color") {
-    if (isSkipToken(text)) {
-      await setSession(db, telegramUserId, { state: "awaiting_post_size", data: { postDraft: draft } });
-      await askSize(chatId, lang);
-      return true;
-    }
-    await setSession(db, telegramUserId, { state: "awaiting_post_size", data: { postDraft: { ...draft, colors: [text] } } });
-    await askSize(chatId, lang);
-    return true;
-  }
-
-  if (session.state === "awaiting_post_size") {
-    if (isSkipToken(text)) {
-      await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: draft } });
-      await sendMessage(chatId, t(lang, "composer.askPrice"));
-      return true;
-    }
-    const sizes = text.split(",").map((s) => s.trim()).filter(Boolean);
-    await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: { ...draft, sizes } } });
-    await sendMessage(chatId, t(lang, "composer.askPrice"));
+    await proceedAfterInput(db, chatId, telegramUserId, lang, { ...draft, name: text });
     return true;
   }
 
@@ -265,26 +240,7 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
       await sendMessage(chatId, t(lang, "composer.invalidPrice"));
       return true;
     }
-    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, price: num } } });
-    await askDeliveryYesNo(chatId, lang);
-    return true;
-  }
-
-  if (session.state === "awaiting_post_delivery_details") {
-    if (isSkipToken(text)) {
-      await setSession(db, telegramUserId, { state: "idle", data: { postDraft: draft } });
-      await askContact(db, chatId, telegramUserId, lang);
-      return true;
-    }
-    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, delivery: text } } });
-    await askContact(db, chatId, telegramUserId, lang);
-    return true;
-  }
-
-  if (session.state === "awaiting_post_contact") {
-    const contact = text.startsWith("@") || /^\+?\d/.test(text) ? text : `@${text}`;
-    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, sellerContact: contact } } });
-    await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
+    await proceedAfterInput(db, chatId, telegramUserId, lang, { ...draft, price: num });
     return true;
   }
 
@@ -294,44 +250,6 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
   }
 
   return false;
-}
-
-/** Handles the composer's Skip/Not-applicable/Yes/No/Use/Change inline buttons. */
-export async function handleComposerButton(db: SupabaseClient, action: string, chatId: number, telegramUserId: number, lang: Lang) {
-  const session = await getSession(db, telegramUserId);
-  const draft = session.data.postDraft ?? {};
-
-  if (action === "skipcolor") {
-    await setSession(db, telegramUserId, { state: "awaiting_post_size", data: { postDraft: draft } });
-    await askSize(chatId, lang);
-    return;
-  }
-  if (action === "skipsize") {
-    await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: draft } });
-    await sendMessage(chatId, t(lang, "composer.askPrice"));
-    return;
-  }
-  if (action === "deliveryyes") {
-    await setSession(db, telegramUserId, { state: "awaiting_post_delivery_details", data: { postDraft: { ...draft, deliveryAvailable: true } } });
-    await sendMessage(chatId, t(lang, "composer.askDeliveryDetails"));
-    return;
-  }
-  if (action === "deliveryno") {
-    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, deliveryAvailable: false } } });
-    await askContact(db, chatId, telegramUserId, lang);
-    return;
-  }
-  if (action === "usecontact") {
-    const shop = await getSellerShop(db, telegramUserId);
-    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, sellerContact: shop?.telegram_username ?? undefined } } });
-    await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
-    return;
-  }
-  if (action === "changecontact") {
-    await setSession(db, telegramUserId, { state: "awaiting_post_contact", data: { postDraft: draft } });
-    await sendMessage(chatId, t(lang, "composer.askContact"));
-    return;
-  }
 }
 
 async function applyEditAndRegenerate(
@@ -425,6 +343,30 @@ export async function reportGenerationOutcome(
   await sendMessage(chatId, t(lang, "composer.generationFailed"));
 }
 
+/**
+ * Sends the initial "✨ Post tayyorlanmoqda... 0%" message and returns an
+ * onProgress callback that edits that SAME message in place as generation
+ * moves through its stages — a live percentage instead of a static line,
+ * so waiting feels shorter even when generation itself takes a few
+ * seconds. Best-effort: a failed edit (rate limit, message deleted) is
+ * logged and swallowed, never allowed to break generation itself.
+ */
+export async function startProgressReporter(chatId: number, lang: Lang, timer: { id: number }) {
+  const sent = await sendMessage(chatId, t(lang, "composer.generatingProgress", 0));
+  const messageId = (sent as { message_id: number }).message_id;
+  let lastPercent = 0;
+  const onProgress = async (percent: number) => {
+    if (percent <= lastPercent) return;
+    lastPercent = percent;
+    try {
+      await editMessageText(chatId, messageId, t(lang, "composer.generatingProgress", percent));
+    } catch (err) {
+      console.warn(`[generation#${timer.id}] progress edit failed:`, (err as Error).message);
+    }
+  };
+  return onProgress;
+}
+
 async function regenerateAndSend(
   db: SupabaseClient,
   chatId: number,
@@ -436,11 +378,11 @@ async function regenerateAndSend(
   options?: { text?: boolean; image?: boolean }
 ) {
   const timer = startGenerationTimer();
-  await sendMessage(chatId, t(lang, "composer.generating"));
+  const onProgress = await startProgressReporter(chatId, lang, timer);
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
   try {
-    const post = await generateTelegramPost(db, product, style, lang, appUrl, existingPostId, options, timer);
+    const post = await generateTelegramPost(db, product, style, lang, appUrl, existingPostId, options, timer, onProgress);
     timer.mark("telegram preview send started");
     await sendPreview(chatId, lang, post);
     timer.mark("telegram preview sent");

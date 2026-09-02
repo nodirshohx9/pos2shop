@@ -5,7 +5,7 @@ import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
 // this. On timeout the fetch is aborted and rejects, so callers' existing
 // try/catch (callTextAi, product-research.ts) fall back immediately instead
 // of hanging. Overridable via env for testing; 15s default per spec.
-const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 15_000;
+const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 12_000;
 
 /**
  * Thin, provider-agnostic "ask for text" client used by both the website

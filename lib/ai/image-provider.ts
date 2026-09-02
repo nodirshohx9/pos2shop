@@ -9,7 +9,7 @@ import type { TelegramPostStyle } from "@/types";
 // below additionally races the WHOLE provider attempt (including its own
 // internal retries/fallback logic) against the same budget, so a stuck
 // provider can never delay the fast, always-available template renderer.
-const IMAGE_TIMEOUT_MS = Number(process.env.IMAGE_TIMEOUT_MS) || 15_000;
+const IMAGE_TIMEOUT_MS = Number(process.env.IMAGE_TIMEOUT_MS) || 10_000;
 
 export interface ImageGenInput {
   productImageUrl: string | null;

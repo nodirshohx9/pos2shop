@@ -152,6 +152,30 @@ export async function sendPhoto(
   });
 }
 
+/**
+ * Edits the text of a message the bot already sent — used to turn the
+ * "✨ Post tayyorlanmoqda..." loading message into a live progress
+ * percentage instead of a static line the seller stares at.
+ */
+export async function editMessageText(
+  chatId: number | string,
+  messageId: number,
+  text: string,
+  options?: { replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: "Markdown" | "HTML" }
+) {
+  if (!isTelegramConfigured()) {
+    mockOutbox.push({ method: "editMessageText", chatId, text, replyMarkup: options?.replyMarkup });
+    return true;
+  }
+  return callTelegram("editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text,
+    parse_mode: options?.parseMode ?? "Markdown",
+    reply_markup: options?.replyMarkup,
+  });
+}
+
 export async function answerCallbackQuery(callbackQueryId: string, text?: string) {
   if (!isTelegramConfigured()) {
     mockOutbox.push({ method: "answerCallbackQuery", text });

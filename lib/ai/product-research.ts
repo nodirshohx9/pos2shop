@@ -10,7 +10,7 @@ import type { Lang } from "@/lib/telegram/i18n";
 // for the research step (which may attempt grounded search, then fall back
 // to a plain call) — whichever fires first, the caller always gets an
 // answer (real facts, or an empty result) within this window.
-const RESEARCH_TIMEOUT_MS = Number(process.env.RESEARCH_TIMEOUT_MS) || 10_000;
+const RESEARCH_TIMEOUT_MS = Number(process.env.RESEARCH_TIMEOUT_MS) || 6_000;
 
 export interface ProductResearchInput {
   productName: string;

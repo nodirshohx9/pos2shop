@@ -488,71 +488,30 @@ const MESSAGES = {
   },
 
   // --- Telegram post composer (post-composer.ts) ---
-  "composer.askImage": {
-    uz: "1/6. Mahsulot rasmini yuboring.\n\n(Rasmsiz davom etish uchun /skip yozing.)",
-    ru: "1/6. Отправьте фото товара.\n\n(Чтобы продолжить без фото, напишите /skip.)",
-    en: "1/6. Send the product image.\n\n(Type /skip to continue without one.)",
-  },
   "composer.intro": {
-    uz: "Mahsulot ma'lumotlarini yuboring.\n\n*Talab qilinadi:*\n📝 Mahsulot nomi\n💰 Narxi\n\n*Tavsiya etiladi:*\n📸 Mahsulot rasmi\n🎨 Rang\n📏 O'lcham / variant\n🚚 Yetkazib berish\n📩 Admin kontakti\n\nImkon bo'lsa mahsulotni tadqiq qilib, tavsifni yaxshilayman, preview rasm tayyorlayman va premium Telegram post shakllantiraman.",
-    ru: "Отправьте информацию о товаре.\n\n*Обязательно:*\n📝 Название товара\n💰 Цена\n\n*Рекомендуется:*\n📸 Фото товара\n🎨 Цвет\n📏 Размер/вариант\n🚚 Доставка\n📩 Контакт админа\n\nПри возможности я изучу товар, улучшу описание, подготовлю превью-изображение и соберу премиальный пост.",
-    en: "Send me your product information.\n\n*Required:*\n📝 Product name\n💰 Price\n\n*Recommended:*\n📸 Product photo\n🎨 Color\n📏 Size / variants\n🚚 Delivery\n📩 Contact admin\n\nI will research the product when possible, create a better description, design a preview image, and prepare a premium Telegram post.",
+    uz: "📦 Mahsulot haqida hammasini BITTA xabarda yuboring — rasm bilan yoki rasmsiz.\n\nMisol:\nNike Air Max 270\n850000 so'm\nQora, 40-42 razmer\nToshkent bo'ylab yetkazib berish bor\n@nodirshop\n\n*Majburiy:* nomi va narxi.\n*Ixtiyoriy:* rang, o'lcham, yetkazib berish, kontakt — yozmasangiz ham bo'ladi, keyin \"✏️ Tahrirlash\" orqali qo'shish mumkin.",
+    ru: "📦 Отправьте всю информацию о товаре ОДНИМ сообщением — с фото или без.\n\nПример:\nNike Air Max 270\n850000 сум\nЧёрный, размеры 40-42\nДоставка по Ташкенту есть\n@nodirshop\n\n*Обязательно:* название и цена.\n*Необязательно:* цвет, размер, доставка, контакт — можно не указывать, добавите позже через \"✏️ Изменить\".",
+    en: "📦 Send everything about the product in ONE message — with or without a photo.\n\nExample:\nNike Air Max 270\n850000 so'm\nBlack, sizes 40-42\nDelivery available across Tashkent\n@nodirshop\n\n*Required:* name and price.\n*Optional:* color, size, delivery, contact — skip them and add later via \"✏️ Edit\".",
   },
   "composer.askName": {
     uz: "📝 Mahsulot nomi?\n\nMasalan: Nike Air Max 270",
     ru: "📝 Название товара?\n\nНапример: Nike Air Max 270",
     en: "📝 Product name?\n\nExample: Nike Air Max 270",
   },
-  "composer.askColor": {
-    uz: "🎨 Mahsulot rangi?",
-    ru: "🎨 Цвет товара?",
-    en: "🎨 Product color?",
-  },
-  "composer.askSize": {
-    uz: "📏 O'lcham / variant?\n\nMasalan: 40, 41, 42, 43",
-    ru: "📏 Размер / вариант?\n\nНапример: 40, 41, 42, 43",
-    en: "📏 Size / variants?\n\nExample: 40, 41, 42, 43",
-  },
   "composer.askPrice": {
     uz: "💰 Narxi?\n\nMasalan: 750000, 750 000 so'm, $99",
     ru: "💰 Цена?\n\nНапример: 750000, 750 000 сум, $99",
     en: "💰 Price?\n\nExamples: 750000, 750 000 so'm, $99",
   },
-  "composer.askDeliveryYesNo": {
-    uz: "🚚 Yetkazib berish bormi?",
-    ru: "🚚 Есть доставка?",
-    en: "🚚 Is delivery available?",
-  },
-  "composer.askDeliveryDetails": {
-    uz: "Yetkazib berish tafsilotlari?\n\nMasalan: Toshkent bo'ylab 30 000 so'm",
-    ru: "Детали доставки?\n\nНапример: По Ташкенту 30 000 сум",
-    en: "Delivery details?\n\nExample: Tashkent bo'ylab 30 000 so'm",
-  },
-  "composer.askContact": {
-    uz: "📩 Buyurtma uchun mijozlar kimga murojaat qilsin?\n\nTelegram username yoki telefon raqam. Masalan: @nodirshop",
-    ru: "📩 К кому обращаться клиентам для заказа?\n\nTelegram username или номер телефона. Например: @nodirshop",
-    en: "📩 Who should customers contact to order?\n\nTelegram username or phone number. Example: @nodirshop",
-  },
-  "composer.usePreviousContact": {
-    uz: (contact: string) => `Oldingi kontaktdan foydalanamizmi — ${contact}?`,
-    ru: (contact: string) => `Использовать предыдущий контакт — ${contact}?`,
-    en: (contact: string) => `Use previous contact ${contact}?`,
-  },
-  "composer.useBtn": { uz: "✅ Ha", ru: "✅ Да", en: "✅ Yes" },
-  "composer.changeContactBtn": { uz: "✏️ O'zgartirish", ru: "✏️ Изменить", en: "✏️ Change" },
-  "composer.skipBtn": { uz: "Skip", ru: "Skip", en: "Skip" },
-  "composer.notApplicableBtn": { uz: "Tegishli emas", ru: "Не применимо", en: "Not applicable" },
-  "composer.yesBtn": { uz: "✅ Ha", ru: "✅ Да", en: "✅ Yes" },
-  "composer.noBtn": { uz: "❌ Yo'q", ru: "❌ Нет", en: "❌ No" },
   "composer.chooseStyle": {
     uz: "Post uslubini tanlang:",
     ru: "Выберите стиль поста:",
     en: "Choose post style:",
   },
-  "composer.generating": {
-    uz: "✨ Mahsulot tayyorlanmoqda...",
-    ru: "✨ Готовлю премиальный пост...",
-    en: "✨ Generating your premium post...",
+  "composer.generatingProgress": {
+    uz: (percent: number) => `✨ Post tayyorlanmoqda... ${percent}%`,
+    ru: (percent: number) => `✨ Готовлю пост... ${percent}%`,
+    en: (percent: number) => `✨ Preparing your post... ${percent}%`,
   },
   "composer.publishBtn": { uz: "✅ Kanalga yuborish", ru: "✅ Отправить в канал", en: "✅ Send to Channel" },
   "composer.sendBtn": { uz: "✅ Yuborish", ru: "✅ Отправить", en: "✅ Send" },

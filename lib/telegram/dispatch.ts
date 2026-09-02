@@ -34,7 +34,6 @@ import {
 } from "./product-commands";
 import { handleChannelPost, handleEditedChannelPost } from "./channel-posts";
 import {
-  handleComposerButton,
   handleComposerPhoto,
   handleComposerText,
   handleEditFieldCallback as handlePostEditFieldCallback,
@@ -250,8 +249,6 @@ async function handleCallback(db: SupabaseClient, update: TgUpdate, timer: Retur
     await handleDisconnectChannelCallback(db, id, chatId, telegramUserId, lang);
   } else if (kind === "composer" && action === "style" && id) {
     await handleInitialStyleCallback(db, id as TelegramPostStyle, chatId, telegramUserId, lang);
-  } else if (kind === "composer" && action) {
-    await handleComposerButton(db, action, chatId, telegramUserId, lang);
   } else if (kind === "shop" && action === "products" && id) {
     await handleShopProductsCallback(db, id, chatId, lang);
   } else if (kind === "product" && action === "editmenu" && id) {
