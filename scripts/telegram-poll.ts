@@ -77,6 +77,19 @@ async function main() {
       const result = await pingGemini(process.env.GEMINI_API_KEY);
       if (result.ok) {
         console.log(`[telegram-poll] Gemini check OK (model ${geminiModel()}, ${result.latencyMs}ms).`);
+      } else if (result.error?.includes("429") || result.error?.toLowerCase().includes("quota")) {
+        // Distinct from a genuinely broken key: the key IS valid, the
+        // free-tier quota is just temporarily used up. Every AI step
+        // already falls back to local templates on this, and it resolves
+        // on its own once the quota window resets (or with billing).
+        console.warn(
+          "\n" +
+            "⚠️  Gemini quota exceeded right now — key is fine, this is temporary.\n" +
+            `   ${result.error}\n` +
+            "   Research, AI captions, and the internet photo search will fall back to\n" +
+            "   local templates until the quota resets. See https://ai.dev/rate-limit\n" +
+            "   or enable billing on the project for more headroom.\n"
+        );
       } else {
         console.warn(
           "\n" +
