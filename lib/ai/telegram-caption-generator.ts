@@ -226,12 +226,26 @@ Return ONLY JSON of this exact shape:
 
 - headline: short, punchy, product name mentioned, in the target language.
 - body: 1-2 sentences of honest, appealing description. You may use the researched facts given to you, and the seller's own description, but say nothing else.
-- features: 0-3 short phrases (not full sentences), each a genuine selling point grounded in what you were given.
+- features: short phrases (not full sentences), each a genuine selling point or spec grounded in what you were given. See "Extracting specs" below.
 - cta: one short call-to-action sentence.
 - hashtags: 2-4 short hashtags (no spaces), based on the product name/category/brand.
 
+Extracting specs from the seller's description:
+The seller's own description is often a raw, unstructured message — it may
+just repeat the name/price/color/size/delivery/contact you already have
+(ignore that part), but it may ALSO contain real technical specs typed as
+a jumbled list (e.g. "video karta rtx 4050 monitor oled 4k protsessr amd
+rayzn"). When it does, YOU must recognize and separate each distinct spec
+yourself, and turn each into its own short, clearly labeled "features"
+entry in the requested language — e.g. "Video karta: RTX 4050", "Ekran:
+OLED 4K", "Protsessor: AMD Ryzen" — one spec per entry, never merged into
+one run-on phrase. Use up to 6 features total when there are genuinely
+that many distinct specs; use fewer when there aren't. Only label specs
+that were actually mentioned — never invent a RAM/storage/CPU/etc. value
+that wasn't given.
+
 STRICT RULES:
-- Never state or imply: stock/availability, authenticity ("original"/"genuine"), warranty, free delivery, discount, exact technical specs, or country of manufacture — unless that exact fact was given to you.
+- Never state or imply: stock/availability, authenticity ("original"/"genuine"), warranty, free delivery, discount, exact technical specs, or country of manufacture — unless that exact fact was given to you (by the seller or the researched facts).
 - Never invent a price, size, or color beyond what was given.
 - Write in the requested language exactly.
 - No emoji in your output — the assembler adds them. No markdown. Output valid JSON only.`;
@@ -242,7 +256,9 @@ function coerceParts(raw: unknown, fallback: CaptionParts): CaptionParts {
   return {
     headline: typeof r.headline === "string" && r.headline ? r.headline : fallback.headline,
     body: typeof r.body === "string" ? r.body : fallback.body,
-    features: Array.isArray(r.features) ? r.features.filter((f) => typeof f === "string").slice(0, 3) : fallback.features,
+    // Up to 6 — a product with several genuine specs (RAM, CPU, GPU,
+    // screen...) needs more room than a plain feature-less item does.
+    features: Array.isArray(r.features) ? r.features.filter((f) => typeof f === "string").slice(0, 6) : fallback.features,
     cta: typeof r.cta === "string" && r.cta ? r.cta : fallback.cta,
     hashtags: Array.isArray(r.hashtags) ? r.hashtags.filter((h) => typeof h === "string") : fallback.hashtags,
   };

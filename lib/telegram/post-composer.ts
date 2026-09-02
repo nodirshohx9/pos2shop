@@ -112,6 +112,14 @@ function mergeParsedIntoDraft(draft: PostDraft, text: string): PostDraft {
     deliveryAvailable: draft.deliveryAvailable || parsed.deliveryAvailable,
     delivery: draft.delivery || parsed.deliveryInfo || undefined,
     sellerContact: draft.sellerContact || parsed.sellerContact || undefined,
+    // Keep the seller's own raw message too, not just the structured fields
+    // extractProduct() pulls out — a free-form spec dump ("video karta rtx
+    // 4050 monitor oled 4k protsessr amd rayzn") has real information no
+    // fixed field captures. The caption generator's prompt asks Gemini to
+    // turn whatever's genuinely new in here into properly labeled feature
+    // lines itself (RAM/storage/CPU/panel type/material/...), while
+    // ignoring whatever just repeats the structured fields above.
+    description: draft.description || text,
   };
 }
 
@@ -522,7 +530,7 @@ export async function handleInitialStyleCallback(db: SupabaseClient, style: Tele
     price: draft.price,
     oldPrice: draft.oldPrice ?? null,
     currency: "UZS",
-    description: null,
+    description: draft.description ?? null,
     category: null,
     sizes: draft.sizes ?? [],
     colors: draft.colors ?? [],
