@@ -91,7 +91,17 @@ class GeminiProductResearchProvider {
       raw = await callGeminiWithSearch(this.apiKey, prompt);
       provider = "gemini-grounded";
     } catch (err) {
-      console.warn("[research] grounded search unavailable, falling back to plain Gemini:", (err as Error).message);
+      const message = (err as Error).message;
+      // A quota/rate-limit failure means the plain fallback is going to
+      // fail the exact same way — retrying it only burns another request
+      // (or, once backed off, is a wasted call anyway) instead of freeing
+      // up quota for something that matters more this generation (the
+      // caption, or a seller-requested photo search).
+      if (/429|quota|backoff/i.test(message)) {
+        console.warn("[research] skipping plain-Gemini fallback — grounded search hit quota/rate-limit:", message);
+        return { ...EMPTY_RESULT, provider: "none" };
+      }
+      console.warn("[research] grounded search unavailable, falling back to plain Gemini:", message);
       try {
         raw = await callGeminiPlain(this.apiKey, prompt);
         provider = "gemini-plain";

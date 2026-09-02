@@ -75,7 +75,34 @@ export function geminiModel(): string {
   return process.env.GEMINI_TEXT_MODEL || "gemini-3.6-flash";
 }
 
+// A single product generation can trigger several Gemini calls (research's
+// grounded + plain attempts, the caption, an internet photo search) within
+// a few seconds — enough on its own to exhaust a tight free-tier per-minute
+// quota. Once ANY call comes back 429, remember it for a short window and
+// skip (not attempt-and-fail) every OTHER Gemini call during that window —
+// this doesn't get more quota, but it stops digging the hole deeper and
+// gives whichever call actually matters most for a given generation (e.g.
+// the photo search) a real chance instead of queueing behind calls that
+// were always going to fail the same way.
+const QUOTA_BACKOFF_MS = 60_000;
+let quotaBackoffUntil = 0;
+
+export function assertNotInQuotaBackoff(label: string) {
+  const remainingMs = quotaBackoffUntil - Date.now();
+  if (remainingMs > 0) {
+    throw new Error(`Gemini quota backoff active (${Math.ceil(remainingMs / 1000)}s left) — skipping ${label} instead of repeating a call that just failed on quota.`);
+  }
+}
+
+export function noteGeminiResponse(res: Response) {
+  if (res.status === 429) {
+    quotaBackoffUntil = Date.now() + QUOTA_BACKOFF_MS;
+    console.warn(`[ai] Gemini quota exceeded — backing off ALL Gemini calls for ${QUOTA_BACKOFF_MS / 1000}s.`);
+  }
+}
+
 async function callGemini(apiKey: string, system: string, user: string): Promise<string> {
+  assertNotInQuotaBackoff("caption generation");
   const model = geminiModel();
   const res = await fetchWithTimeout(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -95,6 +122,7 @@ async function callGemini(apiKey: string, system: string, user: string): Promise
     },
     AI_TIMEOUT_MS
   );
+  noteGeminiResponse(res);
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
@@ -142,6 +170,7 @@ export async function pingGemini(apiKey: string): Promise<{ ok: boolean; latency
  * required for the bot to work.
  */
 export async function callGeminiWithSearch(apiKey: string, prompt: string): Promise<string> {
+  assertNotInQuotaBackoff("grounded search");
   const model = geminiModel();
   const res = await fetchWithTimeout(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -156,6 +185,7 @@ export async function callGeminiWithSearch(apiKey: string, prompt: string): Prom
     },
     AI_TIMEOUT_MS
   );
+  noteGeminiResponse(res);
   if (!res.ok) throw new Error(`Gemini(search) ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
@@ -163,6 +193,7 @@ export async function callGeminiWithSearch(apiKey: string, prompt: string): Prom
 
 /** Plain (non-grounded) Gemini text call — used as the research fallback. */
 export async function callGeminiPlain(apiKey: string, prompt: string): Promise<string> {
+  assertNotInQuotaBackoff("plain research fallback");
   const model = geminiModel();
   const res = await fetchWithTimeout(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -176,6 +207,7 @@ export async function callGeminiPlain(apiKey: string, prompt: string): Promise<s
     },
     AI_TIMEOUT_MS
   );
+  noteGeminiResponse(res);
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
