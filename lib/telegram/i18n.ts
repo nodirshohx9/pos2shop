@@ -508,7 +508,11 @@ const MESSAGES = {
     ru: "📩 К кому обращаться клиентам для заказа?\n\nTelegram username или номер телефона. Например: @nodirshop",
     en: "📩 Who should customers contact to order?\n\nTelegram username or phone number. Example: @nodirshop",
   },
-  "composer.skipContactBtn": { uz: "⏭ Hozircha kerak emas", ru: "⏭ Пока не нужно", en: "⏭ Skip for now" },
+  "composer.contactRequired": {
+    uz: "Buyurtma uchun kontakt zarur. Iltimos, Telegram username yoki telefon raqamingizni kiriting.",
+    ru: "Контакт для заказа обязателен. Пожалуйста, укажите Telegram username или номер телефона.",
+    en: "A contact for orders is required. Please enter your Telegram username or phone number.",
+  },
   "composer.askPhotoChoice": {
     uz: "📸 Post rasm bilan bo'lsinmi yoki rasmsizmi?",
     ru: "📸 Пост будет с фото или без?",

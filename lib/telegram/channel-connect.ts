@@ -34,7 +34,7 @@ export async function handleConnectCancelCallback(db: SupabaseClient, chatId: nu
 }
 
 /** Finds (or auto-creates) the shop for this Telegram seller — one seller can own several channels under the same shop. */
-async function findOrCreateShop(db: SupabaseClient, telegramUserId: number, fromUsername: string | undefined, fallbackName: string) {
+async function findOrCreateShop(db: SupabaseClient, telegramUserId: number, fallbackName: string) {
   const { data: existing } = await db.from("shops").select("*").eq("telegram_owner_id", telegramUserId).maybeSingle();
   if (existing) return existing;
 
@@ -43,6 +43,13 @@ async function findOrCreateShop(db: SupabaseClient, telegramUserId: number, from
   const { data: slugTaken } = await db.from("shops").select("id").eq("slug", slug).maybeSingle();
   if (slugTaken) slug = `${slug}-${Date.now().toString(36)}`;
 
+  // Deliberately NOT pre-filling telegram_username from the seller's own
+  // Telegram account handle here — that's the account they messaged the
+  // bot from, not necessarily the contact they want customers to order
+  // through. Silently borrowing it made the post composer skip ever asking
+  // for an order contact, even on someone's very first post.
+  // shops.telegram_username is only ever set once a seller explicitly
+  // confirms a contact for an actual product post (post-composer.ts).
   const { data: created, error } = await db
     .from("shops")
     .insert({
@@ -50,7 +57,6 @@ async function findOrCreateShop(db: SupabaseClient, telegramUserId: number, from
       slug,
       theme: "universal",
       telegram_owner_id: telegramUserId,
-      telegram_username: fromUsername ? `@${fromUsername}` : null,
     })
     .select("*")
     .single();
@@ -60,14 +66,7 @@ async function findOrCreateShop(db: SupabaseClient, telegramUserId: number, from
 }
 
 /** Verifies bot admin/post permissions for a pending channel and, if OK, saves it. Shared by the initial attempt and "🔄 Check Again". */
-async function verifyAndSaveChannel(
-  db: SupabaseClient,
-  pending: PendingChannel,
-  telegramUserId: number,
-  fromUsername: string | undefined,
-  chatId: number,
-  lang: Lang
-) {
+async function verifyAndSaveChannel(db: SupabaseClient, pending: PendingChannel, telegramUserId: number, chatId: number, lang: Lang) {
   console.log(`[telegram] channel detected (id=${pending.telegramChannelId}, title=${pending.title})`);
 
   const perms = await checkBotChannelPermissions(pending.telegramChannelId);
@@ -107,7 +106,7 @@ async function verifyAndSaveChannel(
 
   let shop;
   try {
-    shop = await findOrCreateShop(db, telegramUserId, fromUsername, pending.title);
+    shop = await findOrCreateShop(db, telegramUserId, pending.title);
   } catch (err) {
     await sendMessage(chatId, t(lang, "connect.error", (err as Error).message));
     await clearSession(db, telegramUserId);
@@ -144,7 +143,7 @@ export async function handleRecheckCallback(db: SupabaseClient, chatId: number, 
     await sendMessage(chatId, t(lang, "connect.channelNotFound"));
     return;
   }
-  await verifyAndSaveChannel(db, pending, telegramUserId, undefined, chatId, lang);
+  await verifyAndSaveChannel(db, pending, telegramUserId, chatId, lang);
 }
 
 /** METHOD B: seller sends "@channelusername" while in the connect flow. */
@@ -166,7 +165,7 @@ export async function handleChannelFlowText(db: SupabaseClient, message: TgMessa
   }
 
   const pending: PendingChannel = { telegramChannelId: chat.id, title: chat.title || text, username: chat.username ?? text.slice(1) };
-  await verifyAndSaveChannel(db, pending, telegramUserId, message.from?.username, chatId, lang);
+  await verifyAndSaveChannel(db, pending, telegramUserId, chatId, lang);
   return true;
 }
 
@@ -238,7 +237,7 @@ export async function handleForwardedPrivateMessage(db: SupabaseClient, message:
       title: forwardChat.title || forwardChat.username || String(forwardChat.id),
       username: forwardChat.username ?? null,
     };
-    await verifyAndSaveChannel(db, pending, telegramUserId, message.from?.username, chatId, lang);
+    await verifyAndSaveChannel(db, pending, telegramUserId, chatId, lang);
     return true;
   }
 

@@ -126,9 +126,7 @@ function mergeParsedIntoDraft(draft: PostDraft, text: string): PostDraft {
  */
 async function askContact(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang, draft: PostDraft) {
   await setSession(db, telegramUserId, { state: "awaiting_post_contact", data: { postDraft: draft } });
-  await sendMessage(chatId, t(lang, "composer.askContact"), {
-    replyMarkup: inlineKeyboard([[{ text: t(lang, "composer.skipContactBtn"), callback_data: "composer:skipcontact" }]]),
-  });
+  await sendMessage(chatId, t(lang, "composer.askContact"));
 }
 
 /** Photo-choice question (or straight to the style picker if a photo was already given) — the last step once name/price/contact are settled. */
@@ -164,8 +162,8 @@ async function proceedAfterInput(db: SupabaseClient, chatId: number, telegramUse
 
   // A saved contact from a previous post fills in silently, no question
   // asked. But if there's neither a contact in this message NOR a saved
-  // default, don't silently publish a post with no way for customers to
-  // order — ask for one (skippable, but asked).
+  // default, a post with no way for customers to order isn't useful —
+  // contact is required here (same as name/price), not skippable.
   if (!draft.sellerContact) {
     const shop = await getSellerShop(db, telegramUserId);
     if (shop?.telegram_username) {
@@ -200,12 +198,6 @@ export async function handlePhotoChoiceCallback(db: SupabaseClient, wantsPhoto: 
   }
 
   await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
-}
-
-/** "⏭ Hozircha kerak emas" on the contact prompt — proceeds with no contact, same as typing /skip. */
-export async function handleSkipContactCallback(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
-  const session = await getSession(db, telegramUserId);
-  await proceedToPhotoOrStyle(db, chatId, telegramUserId, lang, { ...(session.data.postDraft ?? {}), sellerContact: undefined });
 }
 
 /** Handles a photo message while composing a post — the caption (if any) is parsed for every other field in one pass. Returns true if it consumed the message. */
@@ -324,7 +316,14 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
   }
 
   if (session.state === "awaiting_post_contact") {
-    const contact = isSkipToken(text) ? undefined : text.startsWith("@") || /^\+?\d/.test(text) ? text : `@${text}`;
+    // Required — same rule as name/price: a post with no way to order
+    // isn't useful, so /skip (and its synonyms) is rejected here, not
+    // silently accepted as "no contact".
+    if (isSkipToken(text)) {
+      await sendMessage(chatId, t(lang, "composer.contactRequired"));
+      return true;
+    }
+    const contact = text.startsWith("@") || /^\+?\d/.test(text) ? text : `@${text}`;
     await proceedToPhotoOrStyle(db, chatId, telegramUserId, lang, { ...draft, sellerContact: contact });
     return true;
   }

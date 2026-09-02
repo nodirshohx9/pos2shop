@@ -67,6 +67,31 @@ async function main() {
   const me = await getMe();
   console.log(`[telegram-poll] running as @${me.username} (id ${me.id}). Long-polling started.`);
 
+  // A loud, impossible-to-miss check — repeated confusion over "why isn't
+  // the AI feature working" always traced back to this same cause,
+  // silently buried a dozen lines into later logs. Never blocks startup;
+  // the bot works fine (deterministic fallback) either way.
+  if ((process.env.AI_PROVIDER || "mock") === "gemini" && process.env.GEMINI_API_KEY) {
+    try {
+      const { pingGemini, geminiModel } = await import("../lib/ai/text-client");
+      const result = await pingGemini(process.env.GEMINI_API_KEY);
+      if (result.ok) {
+        console.log(`[telegram-poll] Gemini check OK (model ${geminiModel()}, ${result.latencyMs}ms).`);
+      } else {
+        console.warn(
+          "\n" +
+            "⚠️  ⚠️  ⚠️  GEMINI_API_KEY IS NOT WORKING  ⚠️  ⚠️  ⚠️\n" +
+            `   ${result.error}\n` +
+            "   Research, AI captions, and the internet photo search will all silently\n" +
+            "   fall back to local templates until this is fixed. Get a real key from\n" +
+            "   https://aistudio.google.com/apikey and run `npm run ai:check` to verify.\n"
+        );
+      }
+    } catch (err) {
+      console.warn("[telegram-poll] Gemini check itself failed (non-fatal):", (err as Error).message);
+    }
+  }
+
   let offset = 0;
   let running = true;
   const stop = () => {

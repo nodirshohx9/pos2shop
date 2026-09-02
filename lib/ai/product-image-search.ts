@@ -1,13 +1,29 @@
 import { getResolvedAiConfig } from "./settings";
 import { callGeminiWithSearch } from "./text-client";
 import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
-import { withTimeout } from "@/lib/telegram/with-timeout";
 
 // Bounded like every other external step in the generation pipeline (see
 // lib/telegram/post-generation.ts) — finding a reference photo must never
 // hold up the post, and never block on a slow/hanging fetch.
 const IMAGE_SEARCH_TIMEOUT_MS = Number(process.env.IMAGE_SEARCH_TIMEOUT_MS) || 8_000;
 const IMAGE_URL_VALIDATE_TIMEOUT_MS = 5_000;
+
+/**
+ * Unlike lib/telegram/with-timeout.ts's withTimeout() (which resolves with a
+ * fallback on EITHER a timeout OR a rejection — fine when the caller only
+ * ever needs "give up and use a default"), this REJECTS on timeout instead
+ * of silently swallowing it, so a real error (e.g. an invalid API key) still
+ * reaches the caller's catch block with its actual message. Without this,
+ * an auth failure was being logged as "no confident match", hiding the real
+ * cause (a bad/expired GEMINI_API_KEY) behind what looked like normal
+ * "couldn't find a photo" behavior.
+ */
+function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`Timed out after ${ms}ms`)), ms)),
+  ]);
+}
 
 export interface ProductImageSearchInput {
   productName: string;
@@ -63,9 +79,7 @@ export async function findProductImageUrl(input: ProductImageSearchInput): Promi
   }
 
   try {
-    const raw = (
-      (await withTimeout(callGeminiWithSearch(config.textApiKey, buildPrompt(input)), IMAGE_SEARCH_TIMEOUT_MS, null)) ?? ""
-    ).trim();
+    const raw = (await raceTimeout(callGeminiWithSearch(config.textApiKey, buildPrompt(input)), IMAGE_SEARCH_TIMEOUT_MS)).trim();
     if (!raw || /^none\b/i.test(raw)) {
       console.log(`[image-search] no confident match +${Date.now() - start}ms`);
       return null;
