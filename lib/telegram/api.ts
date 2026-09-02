@@ -111,10 +111,25 @@ export function inlineKeyboard(rows: InlineButton[][]) {
   return { inline_keyboard: rows };
 }
 
+/**
+ * `parseMode: null` (as opposed to simply omitting it) means "no entity
+ * parsing at all" — for text that contains arbitrary/unescaped
+ * user-supplied content (a product name, an @username, free-typed delivery
+ * text...) where a lone `_`/`*`/`` ` ``/`[` would otherwise make Telegram's
+ * legacy Markdown parser reject the ENTIRE message with "can't find end of
+ * the entity". Every hand-written prompt/menu string in this file's
+ * callers is a string WE control and stays safe with the default Markdown.
+ */
+type ParseModeOption = "Markdown" | "HTML" | null;
+function resolveParseMode(parseMode: ParseModeOption | undefined): "Markdown" | "HTML" | undefined {
+  if (parseMode === null) return undefined;
+  return parseMode ?? "Markdown";
+}
+
 export async function sendMessage(
   chatId: number | string,
   text: string,
-  options?: { replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: "Markdown" | "HTML" }
+  options?: { replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: ParseModeOption }
 ) {
   if (!isTelegramConfigured()) {
     mockOutbox.push({ method: "sendMessage", chatId, text, replyMarkup: options?.replyMarkup });
@@ -123,7 +138,7 @@ export async function sendMessage(
   return callTelegram("sendMessage", {
     chat_id: chatId,
     text,
-    parse_mode: options?.parseMode ?? "Markdown",
+    parse_mode: resolveParseMode(options?.parseMode),
     reply_markup: options?.replyMarkup,
     disable_web_page_preview: true,
   });
@@ -164,7 +179,7 @@ function isUnreachableFromTelegram(url: string): boolean {
 async function sendPhotoAsFile(
   chatId: number | string,
   photoUrl: string,
-  options?: { caption?: string; replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: "Markdown" | "HTML" }
+  options?: { caption?: string; replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: ParseModeOption }
 ) {
   const imageRes = await fetchWithTimeout(photoUrl, {}, TELEGRAM_TIMEOUT_MS);
   if (!imageRes.ok) throw new Error(`Could not fetch the local preview image (${imageRes.status}) at ${photoUrl}`);
@@ -174,7 +189,8 @@ async function sendPhotoAsFile(
   form.append("chat_id", String(chatId));
   form.append("photo", blob, "preview.png");
   if (options?.caption) form.append("caption", options.caption);
-  form.append("parse_mode", options?.parseMode ?? "Markdown");
+  const resolvedParseMode = resolveParseMode(options?.parseMode);
+  if (resolvedParseMode) form.append("parse_mode", resolvedParseMode);
   if (options?.replyMarkup) form.append("reply_markup", JSON.stringify(options.replyMarkup));
 
   return timed(
@@ -191,7 +207,7 @@ async function sendPhotoAsFile(
 export async function sendPhoto(
   chatId: number | string,
   photoUrl: string,
-  options?: { caption?: string; replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: "Markdown" | "HTML" }
+  options?: { caption?: string; replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: ParseModeOption }
 ) {
   if (!isTelegramConfigured()) {
     mockOutbox.push({ method: "sendPhoto", chatId, photoUrl, text: options?.caption, replyMarkup: options?.replyMarkup });
@@ -204,7 +220,7 @@ export async function sendPhoto(
     chat_id: chatId,
     photo: photoUrl,
     caption: options?.caption,
-    parse_mode: options?.parseMode ?? "Markdown",
+    parse_mode: resolveParseMode(options?.parseMode),
     reply_markup: options?.replyMarkup,
   });
 }
@@ -218,7 +234,7 @@ export async function editMessageText(
   chatId: number | string,
   messageId: number,
   text: string,
-  options?: { replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: "Markdown" | "HTML" }
+  options?: { replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: ParseModeOption }
 ) {
   if (!isTelegramConfigured()) {
     mockOutbox.push({ method: "editMessageText", chatId, text, replyMarkup: options?.replyMarkup });
@@ -228,7 +244,7 @@ export async function editMessageText(
     chat_id: chatId,
     message_id: messageId,
     text,
-    parse_mode: options?.parseMode ?? "Markdown",
+    parse_mode: resolveParseMode(options?.parseMode),
     reply_markup: options?.replyMarkup,
   });
 }

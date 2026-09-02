@@ -491,11 +491,17 @@ export async function sendPreview(chatId: number, lang: Lang, post: TelegramPost
     [{ text: t(lang, "composer.cancelBtn"), callback_data: `post:cancel:${post.id}` }],
   ];
 
+  // parseMode: null — the caption is built from arbitrary product/seller
+  // data (name, @username, free-typed delivery text...); a lone
+  // unescaped _/*/`/[ in any of that would otherwise make Telegram's
+  // Markdown parser reject the WHOLE message ("can't find end of the
+  // entity"). The caption's own formatting is emoji/line-based, not
+  // markdown syntax, so plain text loses nothing.
   const caption = post.caption ?? "";
   if (post.preview_image_url) {
-    await sendPhoto(chatId, post.preview_image_url, { caption, replyMarkup: inlineKeyboard(buttons) });
+    await sendPhoto(chatId, post.preview_image_url, { caption, parseMode: null, replyMarkup: inlineKeyboard(buttons) });
   } else {
-    await sendMessage(chatId, caption, { replyMarkup: inlineKeyboard(buttons) });
+    await sendMessage(chatId, caption, { parseMode: null, replyMarkup: inlineKeyboard(buttons) });
   }
 }
 

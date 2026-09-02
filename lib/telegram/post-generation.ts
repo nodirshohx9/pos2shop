@@ -354,15 +354,19 @@ export async function publishTelegramPost(db: SupabaseClient, postId: string, ch
   try {
     let messageId: number;
 
+    // parseMode: null — the caption is built from arbitrary product/seller
+    // data (name, @username, free-typed text...); an unescaped Markdown
+    // special character in any of it would otherwise make Telegram reject
+    // the whole publish with "can't find end of the entity".
     if (post.caption.length <= TELEGRAM_PHOTO_CAPTION_LIMIT) {
-      const sent = await sendPhoto(channel.telegram_channel_id, post.preview_image_url, { caption: post.caption });
+      const sent = await sendPhoto(channel.telegram_channel_id, post.preview_image_url, { caption: post.caption, parseMode: null });
       messageId = (sent as { message_id: number }).message_id;
     } else {
       // Caption too long for a photo caption — send the image first, then
       // the full caption as a follow-up message, instead of truncating or
       // silently failing.
       await sendPhoto(channel.telegram_channel_id, post.preview_image_url);
-      const sentText = await sendMessage(channel.telegram_channel_id, post.caption);
+      const sentText = await sendMessage(channel.telegram_channel_id, post.caption, { parseMode: null });
       messageId = (sentText as { message_id: number }).message_id;
     }
 

@@ -123,10 +123,13 @@ const STYLE_FLAVOR: Record<
   },
 };
 
-const LABELS: Record<Lang, { price: string; sizes: string; colors: string; delivery: string; deliveryYes: string; contact: string }> = {
-  uz: { price: "Narxi", sizes: "Razmerlar", colors: "Rang", delivery: "Yetkazib berish", deliveryYes: "mavjud", contact: "Buyurtma uchun" },
-  ru: { price: "Цена", sizes: "Размеры", colors: "Цвет", delivery: "Доставка", deliveryYes: "доступна", contact: "Заказ" },
-  en: { price: "Price", sizes: "Sizes", colors: "Color", delivery: "Delivery", deliveryYes: "available", contact: "Order" },
+const LABELS: Record<
+  Lang,
+  { price: string; oldPrice: string; sizes: string; colors: string; delivery: string; deliveryYes: string; contact: string }
+> = {
+  uz: { price: "Narxi", oldPrice: "avvalgi narx", sizes: "Razmerlar", colors: "Rang", delivery: "Yetkazib berish", deliveryYes: "mavjud", contact: "Buyurtma uchun" },
+  ru: { price: "Цена", oldPrice: "старая цена", sizes: "Размеры", colors: "Цвет", delivery: "Доставка", deliveryYes: "доступна", contact: "Заказ" },
+  en: { price: "Price", oldPrice: "was", sizes: "Sizes", colors: "Color", delivery: "Delivery", deliveryYes: "available", contact: "Order" },
 };
 
 function formatPrice(price: number, currency: string): string {
@@ -191,8 +194,13 @@ function assembleCaption(parts: CaptionParts, input: TelegramCaptionInput): stri
   if (input.colors.length || input.sizes.length) lines.push("");
 
   if (input.price !== null) {
+    // Plain text, no markdown strikethrough syntax — the caption is sent
+    // with no parse_mode (see lib/telegram/post-composer.ts sendPreview())
+    // so any entity markup here would show up as literal characters.
     const hasDiscount = input.oldPrice && input.oldPrice > input.price;
-    lines.push(`💰 ${L.price}: ${formatPrice(input.price, input.currency)}${hasDiscount ? ` ~~${formatPrice(input.oldPrice!, input.currency)}~~` : ""}`);
+    lines.push(
+      `💰 ${L.price}: ${formatPrice(input.price, input.currency)}${hasDiscount ? ` (${L.oldPrice}: ${formatPrice(input.oldPrice!, input.currency)})` : ""}`
+    );
     lines.push("");
   }
 
