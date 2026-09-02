@@ -55,7 +55,7 @@ Output ONLY the product name or UNKNOWN — no explanation, no markdown, no punc
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: base64 } }] }],
-          generationConfig: { thinkingConfig: { thinkingBudget: 0 }, maxOutputTokens: 30 },
+          generationConfig: { thinkingConfig: { thinkingBudget: -1 }, maxOutputTokens: 30 },
         }),
       },
       VISION_TIMEOUT_MS

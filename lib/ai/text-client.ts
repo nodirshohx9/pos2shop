@@ -85,10 +85,12 @@ async function callGemini(apiKey: string, system: string, user: string): Promise
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: "user", parts: [{ text: user }] }],
-        // thinkingBudget: 0 skips the model's extended "thinking" pass — this
-        // is structured-output generation, not a reasoning task, so we trade
-        // that off for lower latency (a "thinking" pass added ~2s in testing).
-        generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingBudget: 0 } },
+        // thinkingBudget: 0 (fully disabling "thinking") is REJECTED by this
+        // model with a 400 INVALID_ARGUMENT — verified live. -1 ("dynamic",
+        // the model decides its own budget) is the fastest setting that's
+        // actually accepted; AI_TIMEOUT_MS + the mock-caption fallback above
+        // absorb whatever extra latency that still costs.
+        generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingBudget: -1 } },
       }),
     },
     AI_TIMEOUT_MS
@@ -114,7 +116,7 @@ export async function pingGemini(apiKey: string): Promise<{ ok: boolean; latency
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: "Reply with exactly one word: OK" }] }],
-          generationConfig: { maxOutputTokens: 5, thinkingConfig: { thinkingBudget: 0 } },
+          generationConfig: { maxOutputTokens: 5, thinkingConfig: { thinkingBudget: -1 } },
         }),
       },
       AI_TIMEOUT_MS
@@ -149,7 +151,7 @@ export async function callGeminiWithSearch(apiKey: string, prompt: string): Prom
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         tools: [{ google_search: {} }],
-        generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
+        generationConfig: { thinkingConfig: { thinkingBudget: -1 } },
       }),
     },
     AI_TIMEOUT_MS
@@ -169,7 +171,7 @@ export async function callGeminiPlain(apiKey: string, prompt: string): Promise<s
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
+        generationConfig: { thinkingConfig: { thinkingBudget: -1 } },
       }),
     },
     AI_TIMEOUT_MS
