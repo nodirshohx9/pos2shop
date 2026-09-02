@@ -14,12 +14,21 @@ import { EMPTY_PARSED_PRODUCT, type ParsedProduct } from "./types";
 
 const DELIVERY_KEYWORDS = [
   "dostavka",
+  "dastavka", // common colloquial spelling ("a" instead of "o")
   "yetkazib berish",
   "yetkazib beramiz",
   "достав",
   "delivery",
   "shipping",
 ];
+
+// A delivery keyword being present doesn't mean delivery IS available —
+// "dastavka yo'q" ("no delivery") must never be reported as available.
+const DELIVERY_NEGATION_WORDS = ["yo'q", "yoq", "yo`q", "mavjud emas", "bermaymiz", "qilmaymiz", "нет", "не достав"];
+function isDeliveryNegated(window: string): boolean {
+  const lower = window.toLowerCase();
+  return DELIVERY_NEGATION_WORDS.some((w) => lower.includes(w));
+}
 
 const CURRENCY_PATTERNS: Array<{ regex: RegExp; currency: string }> = [
   { regex: /\bso'?m\b|\bсум\b|\buzs\b/i, currency: "UZS" },
@@ -47,6 +56,9 @@ function extractPrices(text: string): { price: number | null; oldPrice: number |
 
   // "ming" (thousand in Uzbek) shorthand, e.g. "750 ming"
   const mingMatch = text.match(/(\d[\d\s]{0,10})\s*ming/i);
+  // "million"/"mln"/"млн" shorthand, e.g. "20 million", "1.5 mln" — a seller
+  // writing "narxi 20 million" must produce 20 000 000, not a bare "20".
+  const millionMatch = text.match(/(\d[\d\s.,]{0,10})\s*(?:million|mln|млн)/i);
 
   // Numbers with 3+ digits, optionally grouped with spaces/commas/dots,
   // e.g. 750000 / 750 000 / 750,000
@@ -59,6 +71,10 @@ function extractPrices(text: string): { price: number | null; oldPrice: number |
   if (mingMatch) {
     const base = normalizeNumber(mingMatch[1]);
     if (base !== null) numbers.unshift(base * 1000);
+  }
+  if (millionMatch) {
+    const base = normalizeNumber(millionMatch[1]);
+    if (base !== null) numbers.unshift(base * 1_000_000);
   }
 
   if (numbers.length === 0) {
@@ -147,11 +163,25 @@ function extractDelivery(text: string): { available: boolean; info: string | nul
   const hasKeyword = DELIVERY_KEYWORDS.some((k) => lower.includes(k.toLowerCase()));
   if (!hasKeyword) return { available: false, info: null };
 
-  const line = text
-    .split("\n")
-    .find((l) => DELIVERY_KEYWORDS.some((k) => l.toLowerCase().includes(k.toLowerCase())));
+  const lines = text.split("\n");
+  const line = lines.find((l) => DELIVERY_KEYWORDS.some((k) => l.toLowerCase().includes(k.toLowerCase())));
 
-  return { available: true, info: line?.trim() ?? null };
+  // A single-line caption ("iPhone 17 narxi ... dastavka yo'q murojaat
+  // @admin") means `line` IS the whole text — take just a short window
+  // around the keyword instead of the whole blob (name/price/contact and
+  // all) as the "delivery info".
+  let info: string | null;
+  if (line && lines.length === 1) {
+    const windowMatch = text.match(new RegExp(`(${DELIVERY_KEYWORDS.join("|")})[^@]{0,30}`, "i"));
+    info = windowMatch?.[0]?.trim() ?? null;
+  } else {
+    info = line?.trim() ?? null;
+  }
+
+  if (info && isDeliveryNegated(info)) {
+    return { available: false, info: null };
+  }
+  return { available: true, info };
 }
 
 function extractSellerContact(text: string): string | null {
@@ -183,14 +213,38 @@ function extractPhone(text: string): string | null {
   return null;
 }
 
+// Anchors used to find where the product name ENDS in a single-line
+// caption ("iPhone 17 narxi 20 million rangi to'q sariq dastavka yo'q
+// murojaat @admin") — a seller typing everything as one sentence instead
+// of one field per line. Only whole keyword anchors, never bare numbers
+// (a product name routinely contains one, e.g. "iPhone 17", "Air Max 270").
+const NAME_STOP_KEYWORDS = /\b(narxi|narx|price|цена|rangi|rang|colou?r|цвет|razmer(?:i|lar)?|размер|size|dostavka|yetkazib\s*berish|delivery|достав|murojaat|murojat|contact|bog'lanish|aloqa|звони)\b/i;
+
 function guessName(text: string): string {
-  const firstLine = text
+  const lines = text
     .split("\n")
     .map((l) => l.trim())
-    .find((l) => l.length > 0);
-  if (!firstLine) return "";
-  // Strip leading emoji/bullets.
-  return firstLine.replace(/^[^\p{L}\p{N}]+/u, "").slice(0, 120).trim();
+    .filter((l) => l.length > 0);
+  if (lines.length === 0) return "";
+
+  // The common, expected shape — one field per line — just uses line 1.
+  if (lines.length > 1) {
+    return lines[0].replace(/^[^\p{L}\p{N}]+/u, "").slice(0, 120).trim();
+  }
+
+  // A single line holding everything: cut the name off at the first
+  // recognized field keyword or an @contact handle, instead of treating
+  // the whole sentence (price, color, delivery and all) as the name.
+  const only = lines[0];
+  const stopMatch = only.match(NAME_STOP_KEYWORDS);
+  const atIndex = only.indexOf("@");
+  const cutPoints = [stopMatch?.index, atIndex >= 0 ? atIndex : undefined].filter((i): i is number => typeof i === "number");
+
+  if (cutPoints.length === 0) {
+    return only.replace(/^[^\p{L}\p{N}]+/u, "").slice(0, 120).trim();
+  }
+  const candidate = only.slice(0, Math.min(...cutPoints)).replace(/^[^\p{L}\p{N}]+/u, "").trim();
+  return (candidate.length >= 2 ? candidate : only).slice(0, 120).trim();
 }
 
 /**

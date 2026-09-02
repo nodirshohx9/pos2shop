@@ -3,6 +3,7 @@ import { editMessageText, inlineKeyboard, sendMessage, sendPhoto } from "./api";
 import { getSession, setSession, clearSession } from "./session";
 import { resolveMessagePhotoUrl } from "./photo-utils";
 import { extractProduct } from "@/lib/ai";
+import { findProductImageUrl } from "@/lib/ai/product-image-search";
 import { upsertManualProduct } from "@/lib/products/manual";
 import {
   findStaleGeneration,
@@ -143,6 +144,45 @@ async function proceedAfterInput(db: SupabaseClient, chatId: number, telegramUse
   }
 
   await setSession(db, telegramUserId, { state: "idle", data: { postDraft: finalDraft } });
+
+  // A photo was uploaded — use it, straight to the style picker.
+  if (finalDraft.imageUrl) {
+    await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
+    return;
+  }
+
+  // No photo — ask once whether the post should have one at all before
+  // deciding whether to look for a reference photo online.
+  await sendMessage(chatId, t(lang, "composer.askPhotoChoice"), {
+    replyMarkup: inlineKeyboard([
+      [
+        { text: t(lang, "composer.withPhotoBtn"), callback_data: "composer:photoyes" },
+        { text: t(lang, "composer.withoutPhotoBtn"), callback_data: "composer:photono" },
+      ],
+    ]),
+  });
+}
+
+/**
+ * "🖼 Rasm bilan" / "🚫 Rasmsiz" — the seller didn't upload a photo, so this
+ * decides whether the post needs one at all. "With photo" triggers a
+ * best-effort, validated internet search (findProductImageUrl) using the
+ * name/color already collected; if nothing confident and real is found, it
+ * falls back to the plain no-image template exactly like every other
+ * optional AI step here — never blocks, never fabricates.
+ */
+export async function handlePhotoChoiceCallback(db: SupabaseClient, wantsPhoto: boolean, chatId: number, telegramUserId: number, lang: Lang) {
+  const session = await getSession(db, telegramUserId);
+  const draft = session.data.postDraft ?? {};
+
+  if (wantsPhoto && draft.name) {
+    await sendMessage(chatId, t(lang, "composer.searchingPhoto"));
+    const found = await findProductImageUrl({ productName: draft.name, color: draft.colors?.[0] ?? null });
+    if (found) {
+      await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, imageUrl: found } } });
+    }
+  }
+
   await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
 }
 

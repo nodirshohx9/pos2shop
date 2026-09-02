@@ -503,6 +503,18 @@ const MESSAGES = {
     ru: "💰 Цена?\n\nНапример: 750000, 750 000 сум, $99",
     en: "💰 Price?\n\nExamples: 750000, 750 000 so'm, $99",
   },
+  "composer.askPhotoChoice": {
+    uz: "📸 Post rasm bilan bo'lsinmi yoki rasmsizmi?",
+    ru: "📸 Пост будет с фото или без?",
+    en: "📸 Should the post have a photo or not?",
+  },
+  "composer.withPhotoBtn": { uz: "🖼 Rasm bilan", ru: "🖼 С фото", en: "🖼 With photo" },
+  "composer.withoutPhotoBtn": { uz: "🚫 Rasmsiz", ru: "🚫 Без фото", en: "🚫 Without photo" },
+  "composer.searchingPhoto": {
+    uz: "🔎 Internetdan mos rasm qidiryapman...",
+    ru: "🔎 Ищу подходящее фото в интернете...",
+    en: "🔎 Searching the internet for a matching photo...",
+  },
   "composer.chooseStyle": {
     uz: "Post uslubini tanlang:",
     ru: "Выберите стиль поста:",

@@ -38,6 +38,7 @@ import {
   handleComposerText,
   handleEditFieldCallback as handlePostEditFieldCallback,
   handleInitialStyleCallback,
+  handlePhotoChoiceCallback,
   handlePostCallback,
   handleRetryCallback,
   handleSendToChannelCallback,
@@ -249,6 +250,8 @@ async function handleCallback(db: SupabaseClient, update: TgUpdate, timer: Retur
     await handleDisconnectChannelCallback(db, id, chatId, telegramUserId, lang);
   } else if (kind === "composer" && action === "style" && id) {
     await handleInitialStyleCallback(db, id as TelegramPostStyle, chatId, telegramUserId, lang);
+  } else if (kind === "composer" && (action === "photoyes" || action === "photono")) {
+    await handlePhotoChoiceCallback(db, action === "photoyes", chatId, telegramUserId, lang);
   } else if (kind === "shop" && action === "products" && id) {
     await handleShopProductsCallback(db, id, chatId, lang);
   } else if (kind === "product" && action === "editmenu" && id) {
