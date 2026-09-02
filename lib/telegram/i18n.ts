@@ -503,6 +503,12 @@ const MESSAGES = {
     ru: "💰 Цена?\n\nНапример: 750000, 750 000 сум, $99",
     en: "💰 Price?\n\nExamples: 750000, 750 000 so'm, $99",
   },
+  "composer.askContact": {
+    uz: "📩 Buyurtma uchun mijozlar kimga murojaat qilsin?\n\nTelegram username yoki telefon raqam. Masalan: @nodirshop",
+    ru: "📩 К кому обращаться клиентам для заказа?\n\nTelegram username или номер телефона. Например: @nodirshop",
+    en: "📩 Who should customers contact to order?\n\nTelegram username or phone number. Example: @nodirshop",
+  },
+  "composer.skipContactBtn": { uz: "⏭ Hozircha kerak emas", ru: "⏭ Пока не нужно", en: "⏭ Skip for now" },
   "composer.askPhotoChoice": {
     uz: "📸 Post rasm bilan bo'lsinmi yoki rasmsizmi?",
     ru: "📸 Пост будет с фото или без?",

@@ -19,11 +19,14 @@ export type BotState =
   // Telegram post composer (bot-native "one product -> premium post" flow).
   // Collects everything in ONE message (photo optional + a free-text
   // caption with name/price/color/size/delivery/contact) instead of asking
-  // step by step — awaiting_post_name/_price are only a fallback for
-  // whichever required field (name, price) wasn't found in that message.
+  // step by step — awaiting_post_name/_price/_contact are only a fallback
+  // for whichever field wasn't found in that message (name and price are
+  // required; contact is asked for only when no saved default exists
+  // either, since a post with no way to order isn't useful).
   | "awaiting_post_input"
   | "awaiting_post_name"
   | "awaiting_post_price"
+  | "awaiting_post_contact"
   | "awaiting_post_edit_field";
 
 export type PostEditField = "name" | "price" | "description" | "delivery" | "contact" | "color" | "sizes" | "caption";

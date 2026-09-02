@@ -4,6 +4,7 @@ import { getSession, setSession, clearSession } from "./session";
 import { resolveMessagePhotoUrl } from "./photo-utils";
 import { extractProduct } from "@/lib/ai";
 import { findProductImageUrl } from "@/lib/ai/product-image-search";
+import { identifyProductNameFromImage, looksLikeIncompleteName } from "@/lib/ai/product-vision";
 import { upsertManualProduct } from "@/lib/products/manual";
 import {
   findStaleGeneration,
@@ -123,6 +124,32 @@ function mergeParsedIntoDraft(draft: PostDraft, text: string): PostDraft {
  * silently skipped otherwise — the seller can always add them later via
  * "✏️ Tahrirlash" on the generated post.
  */
+async function askContact(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang, draft: PostDraft) {
+  await setSession(db, telegramUserId, { state: "awaiting_post_contact", data: { postDraft: draft } });
+  await sendMessage(chatId, t(lang, "composer.askContact"), {
+    replyMarkup: inlineKeyboard([[{ text: t(lang, "composer.skipContactBtn"), callback_data: "composer:skipcontact" }]]),
+  });
+}
+
+/** Photo-choice question (or straight to the style picker if a photo was already given) — the last step once name/price/contact are settled. */
+async function proceedToPhotoOrStyle(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang, draft: PostDraft) {
+  await setSession(db, telegramUserId, { state: "idle", data: { postDraft: draft } });
+
+  if (draft.imageUrl) {
+    await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
+    return;
+  }
+
+  await sendMessage(chatId, t(lang, "composer.askPhotoChoice"), {
+    replyMarkup: inlineKeyboard([
+      [
+        { text: t(lang, "composer.withPhotoBtn"), callback_data: "composer:photoyes" },
+        { text: t(lang, "composer.withoutPhotoBtn"), callback_data: "composer:photono" },
+      ],
+    ]),
+  });
+}
+
 async function proceedAfterInput(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang, draft: PostDraft) {
   if (!draft.name || draft.name.trim().length < 2) {
     await setSession(db, telegramUserId, { state: "awaiting_post_name", data: { postDraft: draft } });
@@ -135,32 +162,21 @@ async function proceedAfterInput(db: SupabaseClient, chatId: number, telegramUse
     return;
   }
 
-  // Both required fields are in — auto-fill a saved default contact if the
-  // seller didn't include one in their message, with no extra question.
-  let finalDraft = draft;
-  if (!finalDraft.sellerContact) {
+  // A saved contact from a previous post fills in silently, no question
+  // asked. But if there's neither a contact in this message NOR a saved
+  // default, don't silently publish a post with no way for customers to
+  // order — ask for one (skippable, but asked).
+  if (!draft.sellerContact) {
     const shop = await getSellerShop(db, telegramUserId);
-    if (shop?.telegram_username) finalDraft = { ...finalDraft, sellerContact: shop.telegram_username };
-  }
-
-  await setSession(db, telegramUserId, { state: "idle", data: { postDraft: finalDraft } });
-
-  // A photo was uploaded — use it, straight to the style picker.
-  if (finalDraft.imageUrl) {
-    await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
+    if (shop?.telegram_username) {
+      await proceedToPhotoOrStyle(db, chatId, telegramUserId, lang, { ...draft, sellerContact: shop.telegram_username });
+      return;
+    }
+    await askContact(db, chatId, telegramUserId, lang, draft);
     return;
   }
 
-  // No photo — ask once whether the post should have one at all before
-  // deciding whether to look for a reference photo online.
-  await sendMessage(chatId, t(lang, "composer.askPhotoChoice"), {
-    replyMarkup: inlineKeyboard([
-      [
-        { text: t(lang, "composer.withPhotoBtn"), callback_data: "composer:photoyes" },
-        { text: t(lang, "composer.withoutPhotoBtn"), callback_data: "composer:photono" },
-      ],
-    ]),
-  });
+  await proceedToPhotoOrStyle(db, chatId, telegramUserId, lang, draft);
 }
 
 /**
@@ -186,6 +202,12 @@ export async function handlePhotoChoiceCallback(db: SupabaseClient, wantsPhoto: 
   await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
 }
 
+/** "⏭ Hozircha kerak emas" on the contact prompt — proceeds with no contact, same as typing /skip. */
+export async function handleSkipContactCallback(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
+  const session = await getSession(db, telegramUserId);
+  await proceedToPhotoOrStyle(db, chatId, telegramUserId, lang, { ...(session.data.postDraft ?? {}), sellerContact: undefined });
+}
+
 /** Handles a photo message while composing a post — the caption (if any) is parsed for every other field in one pass. Returns true if it consumed the message. */
 export async function handleComposerPhoto(db: SupabaseClient, message: TgMessage, lang: Lang): Promise<boolean> {
   const telegramUserId = message.from?.id;
@@ -198,7 +220,19 @@ export async function handleComposerPhoto(db: SupabaseClient, message: TgMessage
   console.log("[post] image received");
   const imageUrl = await resolveMessagePhotoUrl(message);
   const draft = mergeParsedIntoDraft(session.data.postDraft ?? {}, message.caption ?? "");
-  await proceedAfterInput(db, chatId, telegramUserId, lang, { ...draft, imageUrl: imageUrl ?? draft.imageUrl });
+  let finalName = draft.name;
+
+  // The seller's typed name is sometimes just a fragment ("17", "17
+  // promax") when the photo itself makes the exact model obvious — read
+  // the photo to complete/confirm it. Only fires for names that actually
+  // look incomplete, so a normal, already-clear name never pays for the
+  // extra Gemini call.
+  if (imageUrl && draft.name && looksLikeIncompleteName(draft.name)) {
+    const identified = await identifyProductNameFromImage(imageUrl, draft.name);
+    if (identified) finalName = identified;
+  }
+
+  await proceedAfterInput(db, chatId, telegramUserId, lang, { ...draft, name: finalName, imageUrl: imageUrl ?? draft.imageUrl });
   return true;
 }
 
@@ -223,6 +257,11 @@ async function handleComposerBack(
   if (state === "awaiting_post_price") {
     await setSession(db, telegramUserId, { state: "awaiting_post_name", data: { postDraft: draft } });
     await sendMessage(chatId, t(lang, "composer.askName"));
+    return true;
+  }
+  if (state === "awaiting_post_contact") {
+    await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: draft } });
+    await sendMessage(chatId, t(lang, "composer.askPrice"));
     return true;
   }
   return false;
@@ -281,6 +320,12 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
       return true;
     }
     await proceedAfterInput(db, chatId, telegramUserId, lang, { ...draft, price: num });
+    return true;
+  }
+
+  if (session.state === "awaiting_post_contact") {
+    const contact = isSkipToken(text) ? undefined : text.startsWith("@") || /^\+?\d/.test(text) ? text : `@${text}`;
+    await proceedToPhotoOrStyle(db, chatId, telegramUserId, lang, { ...draft, sellerContact: contact });
     return true;
   }
 
