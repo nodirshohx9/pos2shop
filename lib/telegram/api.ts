@@ -134,6 +134,60 @@ export async function sendMessage(
  * generated Telegram post (preview image + caption) to a channel, and to
  * preview it privately to the seller first.
  */
+/**
+ * Telegram's servers fetch a sendPhoto URL themselves — a URL that only
+ * resolves on this machine (localhost/private LAN, e.g. the template
+ * renderer's NEXT_PUBLIC_APP_URL during local dev with no public tunnel)
+ * is meaningless to them and fails with "wrong HTTP URL specified".
+ */
+function isUnreachableFromTelegram(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return (
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "0.0.0.0" ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * sendPhoto with a URL Telegram can't reach itself: fetch the bytes
+ * ourselves (a normal same-machine request, unlike Telegram's) and upload
+ * them directly instead of passing the URL through.
+ */
+async function sendPhotoAsFile(
+  chatId: number | string,
+  photoUrl: string,
+  options?: { caption?: string; replyMarkup?: ReturnType<typeof inlineKeyboard>; parseMode?: "Markdown" | "HTML" }
+) {
+  const imageRes = await fetchWithTimeout(photoUrl, {}, TELEGRAM_TIMEOUT_MS);
+  if (!imageRes.ok) throw new Error(`Could not fetch the local preview image (${imageRes.status}) at ${photoUrl}`);
+  const blob = await imageRes.blob();
+
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("photo", blob, "preview.png");
+  if (options?.caption) form.append("caption", options.caption);
+  form.append("parse_mode", options?.parseMode ?? "Markdown");
+  if (options?.replyMarkup) form.append("reply_markup", JSON.stringify(options.replyMarkup));
+
+  return timed(
+    "telegram:sendPhoto(file)",
+    (async () => {
+      const res = await fetchWithTimeout(`${TELEGRAM_API}/bot${botToken()}/sendPhoto`, { method: "POST", body: form }, TELEGRAM_TIMEOUT_MS);
+      const json = await res.json();
+      if (!json.ok) throw new Error(`Telegram API sendPhoto failed: ${json.description ?? res.statusText}`);
+      return json.result;
+    })()
+  );
+}
+
 export async function sendPhoto(
   chatId: number | string,
   photoUrl: string,
@@ -142,6 +196,9 @@ export async function sendPhoto(
   if (!isTelegramConfigured()) {
     mockOutbox.push({ method: "sendPhoto", chatId, photoUrl, text: options?.caption, replyMarkup: options?.replyMarkup });
     return { message_id: mockMessageIdCounter++, chat: { id: chatId }, date: Date.now() / 1000 };
+  }
+  if (isUnreachableFromTelegram(photoUrl)) {
+    return sendPhotoAsFile(chatId, photoUrl, options);
   }
   return callTelegram("sendPhoto", {
     chat_id: chatId,
