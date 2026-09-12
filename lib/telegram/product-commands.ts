@@ -26,6 +26,7 @@ export async function handleProductEditMenu(db: SupabaseClient, productId: strin
   }
 
   await sendMessage(chatId, t(lang, "product.editMenuTitle", owned.product.name), {
+    parseMode: null,
     replyMarkup: inlineKeyboard([
       [
         { text: t(lang, "product.field.name"), callback_data: `editfield:name:${productId}` },

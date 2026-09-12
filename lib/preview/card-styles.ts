@@ -9,6 +9,8 @@ export interface CardStyle {
   badgeText: string;
   fontWeight: number;
   uppercase: boolean;
+  /** Solid color the photo's bottom scrim fades into — the base tone of `background`, so a gradient photo→panel transition reads as one continuous poster instead of a hard cut. */
+  scrimColor: string;
 }
 
 /**
@@ -27,6 +29,7 @@ export const CARD_STYLES: Record<TelegramPostStyle, CardStyle> = {
     badgeText: "#1a1a1a",
     fontWeight: 700,
     uppercase: false,
+    scrimColor: "#232323",
   },
   minimal: {
     background: "#ffffff",
@@ -37,6 +40,7 @@ export const CARD_STYLES: Record<TelegramPostStyle, CardStyle> = {
     badgeText: "#ffffff",
     fontWeight: 600,
     uppercase: false,
+    scrimColor: "#ffffff",
   },
   fashion: {
     background: "linear-gradient(160deg, #0d0d0d 0%, #262626 100%)",
@@ -47,6 +51,7 @@ export const CARD_STYLES: Record<TelegramPostStyle, CardStyle> = {
     badgeText: "#ffffff",
     fontWeight: 800,
     uppercase: true,
+    scrimColor: "#1a1a1a",
   },
   electronics: {
     background: "linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%)",
@@ -57,6 +62,7 @@ export const CARD_STYLES: Record<TelegramPostStyle, CardStyle> = {
     badgeText: "#0f172a",
     fontWeight: 700,
     uppercase: false,
+    scrimColor: "#13213f",
   },
   urgent_sale: {
     background: "linear-gradient(135deg, #7f1d1d 0%, #dc2626 100%)",
@@ -67,6 +73,7 @@ export const CARD_STYLES: Record<TelegramPostStyle, CardStyle> = {
     badgeText: "#7f1d1d",
     fontWeight: 800,
     uppercase: true,
+    scrimColor: "#8f2323",
   },
   luxury: {
     background: "linear-gradient(160deg, #0a0a0a 0%, #1c1c1c 100%)",
@@ -77,6 +84,7 @@ export const CARD_STYLES: Record<TelegramPostStyle, CardStyle> = {
     badgeText: "#0a0a0a",
     fontWeight: 600,
     uppercase: false,
+    scrimColor: "#111111",
   },
 };
 

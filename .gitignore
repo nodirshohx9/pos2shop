@@ -17,6 +17,9 @@
 /.next/
 /out/
 
+# Supabase CLI local cache (created by `npx supabase` commands)
+/supabase/.temp/
+
 # production
 /build
 

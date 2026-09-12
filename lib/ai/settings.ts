@@ -64,7 +64,7 @@ export async function getResolvedAiConfig(): Promise<ResolvedAiConfig> {
     }
   }
   if (!imageApiKey && (imageProvider === "openai" || imageProvider === "gemini")) {
-    const envKey = envKeyFor(imageProvider);
+    const envKey = envKeyFor(imageProvider, "image");
     if (envKey) {
       imageApiKey = envKey;
       imageKeySource = "env";
@@ -75,10 +75,22 @@ export async function getResolvedAiConfig(): Promise<ResolvedAiConfig> {
   return { textProvider, textApiKey, imageProvider, imageApiKey, textKeySource, imageKeySource };
 }
 
-function envKeyFor(provider: string): string | null {
-  if (provider === "openai") return process.env.OPENAI_API_KEY || null;
+/**
+ * `purpose: "image"` lets the image-preparation steps (internet product
+ * photo search, future image generation) run on their own dedicated key —
+ * GEMINI_IMAGE_API_KEY / OPENAI_IMAGE_API_KEY — so their quota is completely
+ * separate from text generation (captions, research). Falls back to the
+ * shared text key when no dedicated image key is set, so existing setups
+ * with only one key keep working exactly as before.
+ */
+function envKeyFor(provider: string, purpose: "text" | "image" = "text"): string | null {
+  if (provider === "openai") {
+    return (purpose === "image" ? process.env.OPENAI_IMAGE_API_KEY : null) || process.env.OPENAI_API_KEY || null;
+  }
   if (provider === "anthropic") return process.env.ANTHROPIC_API_KEY || null;
-  if (provider === "gemini") return process.env.GEMINI_API_KEY || null;
+  if (provider === "gemini") {
+    return (purpose === "image" ? process.env.GEMINI_IMAGE_API_KEY : null) || process.env.GEMINI_API_KEY || null;
+  }
   return null;
 }
 

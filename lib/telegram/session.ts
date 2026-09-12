@@ -45,6 +45,11 @@ export interface PostDraft {
   productId?: string;
   telegramPostId?: string;
   editField?: PostEditField;
+  /** Set by normalizeProductName() (lib/ai/product-normalize.ts) once `name` is known — see proceedAfterInput. */
+  brandName?: string;
+  category?: string;
+  /** "exact" = a specific model was recognized (safe to search a real photo for); "generic"/"unknown" = don't search, use the themed template instead. */
+  nameConfidence?: "exact" | "generic" | "unknown";
 }
 
 export interface PendingChannel {

@@ -22,6 +22,8 @@ export async function GET(req: NextRequest) {
   const brand = params.get("brand") || null;
   const image = params.get("image") || null;
   const style = (params.get("style") as TelegramPostStyle) || "premium";
+  const category = params.get("category") || null;
+  const colorLabel = params.get("color") || null;
 
   return renderProductCard({
     productName: name,
@@ -31,5 +33,7 @@ export async function GET(req: NextRequest) {
     currency,
     imageUrl: image,
     style,
+    category,
+    colorLabel,
   });
 }

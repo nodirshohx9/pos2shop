@@ -8,6 +8,8 @@ export interface PreviewCardParams {
   brand: string | null;
   image: string | null;
   style: TelegramPostStyle;
+  category?: string | null;
+  colorLabel?: string | null;
 }
 
 /**
@@ -25,5 +27,7 @@ export function buildPreviewCardUrl(baseUrl: string, params: PreviewCardParams):
   if (params.brand) url.searchParams.set("brand", params.brand);
   if (params.image) url.searchParams.set("image", params.image);
   url.searchParams.set("style", params.style);
+  if (params.category) url.searchParams.set("category", params.category);
+  if (params.colorLabel) url.searchParams.set("color", params.colorLabel);
   return url.toString();
 }

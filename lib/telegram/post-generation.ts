@@ -141,6 +141,8 @@ export async function generateTelegramPost(
     // template renderer this is free; it matters once a real image AI
     // provider is configured.
     timer.mark(wantImage ? "preview renderer started" : "preview renderer skipped (cached)");
+    console.log(`[preview] source image decided: ${image ? "uploaded/found photo" : "none (template glyph)"}`);
+    console.log(`[preview] template selected: style=${style} category=${product.category ?? "unknown"}`);
     const imagePromise = (
       wantImage
         ? getImageForTelegramPost(
@@ -152,12 +154,15 @@ export async function generateTelegramPost(
               oldPrice: product.old_price,
               currency: product.currency,
               style,
+              category: product.category,
+              colorLabel: product.colors?.[0] ?? null,
             },
             appUrl
           ).then((r) => r.url)
         : Promise.resolve(existingPost?.preview_image_url ?? null)
     ).then((url) => {
       timer.mark("preview renderer completed");
+      console.log("[preview] generation completed");
       return url;
     });
 
@@ -212,6 +217,7 @@ export async function generateTelegramPost(
           })
     ).then((result) => {
       timer.mark("gemini caption completed");
+      console.log(`[caption] generation completed (provider=${result.provider})`);
       return result;
     });
 

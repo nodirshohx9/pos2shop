@@ -21,11 +21,11 @@ function instructionsKeyboard(lang: Lang) {
 export async function startChannelConnectFlow(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
   console.log(`[telegram] connect channel started (user=${telegramUserId})`);
   await setSession(db, telegramUserId, { state: "awaiting_channel_identifier", data: {} });
-  await sendMessage(chatId, t(lang, "connect.instructions", BOT_USERNAME()), { replyMarkup: instructionsKeyboard(lang) });
+  await sendMessage(chatId, t(lang, "connect.instructions", BOT_USERNAME()), { parseMode: null, replyMarkup: instructionsKeyboard(lang) });
 }
 
 export async function handleConnectInstructionsCallback(chatId: number, lang: Lang) {
-  await sendMessage(chatId, t(lang, "connect.instructions", BOT_USERNAME()), { replyMarkup: instructionsKeyboard(lang) });
+  await sendMessage(chatId, t(lang, "connect.instructions", BOT_USERNAME()), { parseMode: null, replyMarkup: instructionsKeyboard(lang) });
 }
 
 export async function handleConnectCancelCallback(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang) {
@@ -80,6 +80,7 @@ async function verifyAndSaveChannel(db: SupabaseClient, pending: PendingChannel,
     console.log("[telegram] admin permission NOT verified — asking seller to fix and check again");
     await setSession(db, telegramUserId, { state: "awaiting_channel_identifier", data: { pendingChannel: pending } });
     await sendMessage(chatId, t(lang, "connect.notAdminDetailed", BOT_USERNAME()), {
+      parseMode: null,
       replyMarkup: inlineKeyboard([[{ text: t(lang, "connect.checkAgainBtn"), callback_data: "connect:recheck" }]]),
     });
     return;
@@ -129,6 +130,7 @@ async function verifyAndSaveChannel(db: SupabaseClient, pending: PendingChannel,
 
   const usernameLine = pending.username ? `@${pending.username}` : "—";
   await sendMessage(chatId, t(lang, "connect.success", pending.title, usernameLine), {
+    parseMode: null,
     replyMarkup: inlineKeyboard([
       [{ text: t(lang, "connect.createPostBtn"), callback_data: "menu:telegram_post" }],
       [{ text: t(lang, "connect.connectAnotherBtn"), callback_data: "menu:connect_channel" }],
@@ -207,6 +209,7 @@ async function offerOldPostImport(
   });
 
   await sendMessage(chatId, t(lang, "connect.importPrompt", shopName), {
+    parseMode: null,
     replyMarkup: inlineKeyboard([
       [
         { text: t(lang, "connect.importBtn"), callback_data: "import:confirm" },

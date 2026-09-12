@@ -5,6 +5,7 @@ import { resolveMessagePhotoUrl } from "./photo-utils";
 import { extractProduct } from "@/lib/ai";
 import { findProductImageUrl } from "@/lib/ai/product-image-search";
 import { identifyProductNameFromImage, looksLikeIncompleteName } from "@/lib/ai/product-vision";
+import { normalizeProductName } from "@/lib/ai/product-normalize";
 import { upsertManualProduct } from "@/lib/products/manual";
 import {
   findStaleGeneration,
@@ -162,6 +163,19 @@ async function proceedAfterInput(db: SupabaseClient, chatId: number, telegramUse
     await sendMessage(chatId, t(lang, "composer.askName"));
     return;
   }
+
+  // Product understanding layer: turn whatever the seller typed as the name
+  // ("nomi iphone 17 pro max", or just "iphone") into a clean, structured
+  // title + brand + category + confidence — see lib/ai/product-normalize.ts.
+  // Deterministic and free, so it's safe to re-run every time this is
+  // called (idempotent on an already-clean name).
+  console.log(`[product] raw input: "${draft.name}"`);
+  const normalized = normalizeProductName(draft.name);
+  console.log(
+    `[product] normalized title="${normalized.fullDisplayName}" category=${normalized.category} confidence=${normalized.confidence}`
+  );
+  draft = { ...draft, name: normalized.fullDisplayName, brandName: normalized.brand ?? undefined, category: normalized.category ?? undefined, nameConfidence: normalized.confidence };
+
   if (draft.price === undefined || draft.price === null) {
     await setSession(db, telegramUserId, { state: "awaiting_post_price", data: { postDraft: draft } });
     await sendMessage(chatId, t(lang, "composer.askPrice"));
@@ -197,12 +211,20 @@ export async function handlePhotoChoiceCallback(db: SupabaseClient, wantsPhoto: 
   const session = await getSession(db, telegramUserId);
   const draft = session.data.postDraft ?? {};
 
-  if (wantsPhoto && draft.name) {
+  // Only search the internet for a photo when we recognized an EXACT model
+  // (e.g. "Apple iPhone 17 Pro Max") — for a generic/unknown name ("iphone",
+  // "telefon") there is no single right photo to find, and searching would
+  // risk showing a specific model/color that isn't actually this seller's
+  // product (see lib/ai/product-normalize.ts). Those cases fall back to the
+  // category-themed preview template instead of a wrong real photo.
+  if (wantsPhoto && draft.name && draft.nameConfidence === "exact") {
     await sendMessage(chatId, t(lang, "composer.searchingPhoto"));
-    const found = await findProductImageUrl({ productName: draft.name, color: draft.colors?.[0] ?? null });
+    const found = await findProductImageUrl({ productName: draft.name, color: draft.colors?.[0] ?? null, category: draft.category ?? null });
     if (found) {
       await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, imageUrl: found } } });
     }
+  } else if (wantsPhoto) {
+    console.log(`[preview] skipping photo search (confidence=${draft.nameConfidence ?? "unknown"}) — using themed template instead`);
   }
 
   await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
@@ -381,7 +403,10 @@ async function applyEditAndRegenerate(
       await sendMessage(chatId, t(lang, "connect.nameTooShort"));
       return;
     }
-    update.name = value;
+    const normalized = normalizeProductName(value);
+    update.name = normalized.fullDisplayName;
+    if (normalized.brand) update.brand_name = normalized.brand;
+    if (normalized.category) update.category = normalized.category;
   } else if (field === "delivery") {
     update.delivery_info = value;
   } else if (field === "contact") {
@@ -531,12 +556,12 @@ export async function handleInitialStyleCallback(db: SupabaseClient, style: Tele
     oldPrice: draft.oldPrice ?? null,
     currency: "UZS",
     description: draft.description ?? null,
-    category: null,
+    category: draft.category ?? null,
     sizes: draft.sizes ?? [],
     colors: draft.colors ?? [],
     deliveryInfo: draft.deliveryAvailable ? (draft.delivery ?? null) : null,
     paymentInfo: null,
-    brandName: null,
+    brandName: draft.brandName ?? null,
     sellerContact: draft.sellerContact ?? null,
     ctaText: null,
     imageUrls: draft.imageUrl ? [draft.imageUrl] : [],
@@ -651,6 +676,7 @@ export async function handlePostCallback(db: SupabaseClient, action: string, pos
 
     if (channels.length === 1) {
       await sendMessage(chatId, t(lang, "composer.confirmPublish", channels[0].channel_title || channels[0].channel_username || "Channel"), {
+        parseMode: null,
         replyMarkup: inlineKeyboard([
           [
             { text: t(lang, "composer.sendBtn"), callback_data: `post:sendto:${channels[0].id}` },

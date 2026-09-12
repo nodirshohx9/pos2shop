@@ -72,14 +72,20 @@ export async function findProductImageUrl(input: ProductImageSearchInput): Promi
   const start = Date.now();
   console.log(`[image-search] started for "${input.productName}"`);
 
+  // Uses the IMAGE key/provider slot (config.imageApiKey), not the text one —
+  // deliberately a separate Gemini API key with its own quota pool, so
+  // captions/research burning through the text key's free-tier quota never
+  // stops photo search from working, and vice versa. Set IMAGE_PROVIDER=gemini
+  // and GEMINI_IMAGE_API_KEY in .env.local (or via /dashboard/settings/ai) to
+  // enable this with a dedicated key.
   const config = await getResolvedAiConfig();
-  if (config.textProvider !== "gemini" || !config.textApiKey) {
-    console.log(`[image-search] skipped (no Gemini configured) +${Date.now() - start}ms`);
+  if (config.imageProvider !== "gemini" || !config.imageApiKey) {
+    console.log(`[image-search] skipped (no dedicated Gemini image key configured) +${Date.now() - start}ms`);
     return null;
   }
 
   try {
-    const raw = (await raceTimeout(callGeminiWithSearch(config.textApiKey, buildPrompt(input)), IMAGE_SEARCH_TIMEOUT_MS)).trim();
+    const raw = (await raceTimeout(callGeminiWithSearch(config.imageApiKey, buildPrompt(input)), IMAGE_SEARCH_TIMEOUT_MS)).trim();
     if (!raw || /^none\b/i.test(raw)) {
       console.log(`[image-search] no confident match +${Date.now() - start}ms`);
       return null;

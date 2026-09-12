@@ -33,7 +33,7 @@ export async function identifyProductNameFromImage(imageUrl: string, hintName: s
   if (config.textProvider !== "gemini" || !config.textApiKey) return null;
 
   try {
-    assertNotInQuotaBackoff("photo name lookup");
+    assertNotInQuotaBackoff(config.textApiKey, "photo name lookup");
     const imgRes = await fetchWithTimeout(imageUrl, {}, VISION_TIMEOUT_MS);
     if (!imgRes.ok) return null;
     const buf = Buffer.from(await imgRes.arrayBuffer());
@@ -61,7 +61,7 @@ Output ONLY the product name or UNKNOWN — no explanation, no markdown, no punc
       },
       VISION_TIMEOUT_MS
     );
-    noteGeminiResponse(res);
+    noteGeminiResponse(config.textApiKey, res);
     if (!res.ok) {
       console.warn(`[vision] Gemini image read failed (${res.status}), keeping the seller's own text +${Date.now() - start}ms`);
       return null;

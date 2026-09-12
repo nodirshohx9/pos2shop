@@ -160,12 +160,16 @@ const MESSAGES = {
     en: "❌ Cancel",
   },
   "connect.instructions": {
+    // Plain text (no Markdown emphasis) — the bot username is interpolated
+    // in here, and Telegram's Markdown parser treats a bare "_" as an
+    // unmatched italic marker, so "@post2shop_bot" inside a *bold* message
+    // reliably crashed sendMessage with "can't find end of the entity".
     uz: (bot: string) =>
-      `1. Telegram kanalingizni oching\n2. @${bot} ni *administrator* qilib qo'shing\n3. Unga xabar joylash (post messages) ruxsatini bering\n4. Shu yerga qayting\n5. Kanaldan istalgan yaqinda joylangan xabarni menga *forward* qiling\n\nAgar kanalingiz ochiq (public) bo'lsa, uning @username'ini ham yuborishingiz mumkin.`,
+      `1. Telegram kanalingizni oching\n2. @${bot} ni administrator qilib qo'shing\n3. Unga xabar joylash (post messages) ruxsatini bering\n4. Shu yerga qayting\n5. Kanaldan istalgan yaqinda joylangan xabarni menga forward qiling\n\nAgar kanalingiz ochiq (public) bo'lsa, uning @username'ini ham yuborishingiz mumkin.`,
     ru: (bot: string) =>
-      `1. Откройте ваш Telegram-канал\n2. Добавьте @${bot} как *администратора*\n3. Дайте ему разрешение публиковать сообщения\n4. Вернитесь сюда\n5. Перешлите мне любое недавнее сообщение из этого канала\n\nЕсли ваш канал публичный, можно также отправить его @username.`,
+      `1. Откройте ваш Telegram-канал\n2. Добавьте @${bot} как администратора\n3. Дайте ему разрешение публиковать сообщения\n4. Вернитесь сюда\n5. Перешлите мне любое недавнее сообщение из этого канала\n\nЕсли ваш канал публичный, можно также отправить его @username.`,
     en: (bot: string) =>
-      `1. Open your Telegram channel\n2. Add @${bot} as an *administrator*\n3. Give it permission to post messages\n4. Return here\n5. Forward any recent message from that channel to me\n\nIf your channel is public, you may also send its @username.`,
+      `1. Open your Telegram channel\n2. Add @${bot} as an administrator\n3. Give it permission to post messages\n4. Return here\n5. Forward any recent message from that channel to me\n\nIf your channel is public, you may also send its @username.`,
   },
   "connect.showInstructionsBtn": {
     uz: "📖 Ko'rsatmalarni qayta ko'rish",
@@ -194,9 +198,9 @@ const MESSAGES = {
   },
   "connect.notAdminDetailed": {
     uz: (bot: string) =>
-      `⚠️ Kanalni ko'ryapman, lekin hali u yerga post qila olmayman.\n\nIltimos, @${bot} ni *administrator* qiling va unga xabar joylash ruxsatini bering.`,
+      `⚠️ Kanalni ko'ryapman, lekin hali u yerga post qila olmayman.\n\nIltimos, @${bot} ni administrator qiling va unga xabar joylash ruxsatini bering.`,
     ru: (bot: string) =>
-      `⚠️ Я вижу канал, но пока не могу туда публиковать.\n\nПожалуйста, добавьте @${bot} как *администратора* и разрешите ему публиковать сообщения.`,
+      `⚠️ Я вижу канал, но пока не могу туда публиковать.\n\nПожалуйста, добавьте @${bot} как администратора и разрешите ему публиковать сообщения.`,
     en: (bot: string) =>
       `⚠️ I can see the channel, but I cannot publish there yet.\n\nPlease add @${bot} as an administrator and allow it to post messages.`,
   },
@@ -211,12 +215,15 @@ const MESSAGES = {
     en: (msg: string) => `Error: ${msg}. Please try again.`,
   },
   "connect.success": {
+    // Plain text — `title` is the seller's own channel title, arbitrary text
+    // that can contain Markdown special characters (_, *, `, [) and crash
+    // sendMessage's entity parser if wrapped in *bold*.
     uz: (title: string, username: string) =>
-      `✅ Kanal ulandi!\n\nKanal:\n*${title}*\n${username}\n\nEndi men tayyorlagan postlarni to'g'ridan-to'g'ri shu kanalga joylay olaman.`,
+      `✅ Kanal ulandi!\n\nKanal:\n${title}\n${username}\n\nEndi men tayyorlagan postlarni to'g'ridan-to'g'ri shu kanalga joylay olaman.`,
     ru: (title: string, username: string) =>
-      `✅ Канал подключён!\n\nКанал:\n*${title}*\n${username}\n\nТеперь я могу публиковать сгенерированные посты прямо в этот канал.`,
+      `✅ Канал подключён!\n\nКанал:\n${title}\n${username}\n\nТеперь я могу публиковать сгенерированные посты прямо в этот канал.`,
     en: (title: string, username: string) =>
-      `✅ Channel connected!\n\nChannel:\n*${title}*\n${username}\n\nFrom now on I can publish generated posts directly to this channel.`,
+      `✅ Channel connected!\n\nChannel:\n${title}\n${username}\n\nFrom now on I can publish generated posts directly to this channel.`,
   },
   "connect.notConnected": {
     uz: "Bu kanal hali hech qanday do'konga ulanmagan. Avval \"🔗 Kanal ulash\" orqali ulang.",
@@ -224,9 +231,9 @@ const MESSAGES = {
     en: "This channel isn't connected to any shop yet. First connect it via \"🔗 Connect Channel\".",
   },
   "connect.importPrompt": {
-    uz: (shop: string) => `Bu mahsulotni *${shop}* do'koniga import qilaymi?`,
-    ru: (shop: string) => `Импортировать этот товар в магазин *${shop}*?`,
-    en: (shop: string) => `Import this product into *${shop}*?`,
+    uz: (shop: string) => `Bu mahsulotni "${shop}" do'koniga import qilaymi?`,
+    ru: (shop: string) => `Импортировать этот товар в магазин "${shop}"?`,
+    en: (shop: string) => `Import this product into "${shop}"?`,
   },
   "connect.importBtn": {
     uz: "✅ Import",
@@ -332,9 +339,9 @@ const MESSAGES = {
     en: "That product wasn't found or doesn't belong to you.",
   },
   "product.editMenuTitle": {
-    uz: (name: string) => `*${name}* — nimani tahrirlaymiz?`,
-    ru: (name: string) => `*${name}* — что изменить?`,
-    en: (name: string) => `*${name}* — what would you like to edit?`,
+    uz: (name: string) => `"${name}" — nimani tahrirlaymiz?`,
+    ru: (name: string) => `"${name}" — что изменить?`,
+    en: (name: string) => `"${name}" — what would you like to edit?`,
   },
   "product.field.name": { uz: "Nomi", ru: "Название", en: "Name" },
   "product.field.price": { uz: "Narxi", ru: "Цена", en: "Price" },
@@ -465,11 +472,11 @@ const MESSAGES = {
   },
   "channelPost.connectCodeSuccess": {
     uz: (channel: string, shop: string) =>
-      `✅ Kanal ulandi: *${channel}*\n\n"${shop}" do'koningiz endi shu kanaldagi postlarni avtomatik kuzatadi.`,
+      `✅ Kanal ulandi: ${channel}\n\n"${shop}" do'koningiz endi shu kanaldagi postlarni avtomatik kuzatadi.`,
     ru: (channel: string, shop: string) =>
-      `✅ Канал подключён: *${channel}*\n\nВаш магазин "${shop}" теперь автоматически отслеживает посты в этом канале.`,
+      `✅ Канал подключён: ${channel}\n\nВаш магазин "${shop}" теперь автоматически отслеживает посты в этом канале.`,
     en: (channel: string, shop: string) =>
-      `✅ Channel connected: *${channel}*\n\nYour shop "${shop}" now automatically tracks posts in this channel.`,
+      `✅ Channel connected: ${channel}\n\nYour shop "${shop}" now automatically tracks posts in this channel.`,
   },
 
   // --- account link (account-link.ts) ---
@@ -560,9 +567,9 @@ const MESSAGES = {
     en: "Type the new full caption (the post will be published exactly as you write it):",
   },
   "composer.confirmPublish": {
-    uz: (channel: string) => `*${channel}* kanaliga yuborilsinmi?`,
-    ru: (channel: string) => `Отправить в канал *${channel}*?`,
-    en: (channel: string) => `Send to *${channel}*?`,
+    uz: (channel: string) => `"${channel}" kanaliga yuborilsinmi?`,
+    ru: (channel: string) => `Отправить в канал "${channel}"?`,
+    en: (channel: string) => `Send to "${channel}"?`,
   },
   "composer.whichChannel": {
     uz: "Qaysi kanalga yuborilsin?",

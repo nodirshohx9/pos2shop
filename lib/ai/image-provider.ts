@@ -19,6 +19,8 @@ export interface ImageGenInput {
   oldPrice: number | null;
   currency: string;
   style: TelegramPostStyle;
+  category?: string | null;
+  colorLabel?: string | null;
 }
 
 export interface ImageProvider {
@@ -43,6 +45,8 @@ export class TemplateRendererProvider implements ImageProvider {
       brand: input.brandName,
       image: input.productImageUrl,
       style: input.style,
+      category: input.category,
+      colorLabel: input.colorLabel,
     });
   }
 }
@@ -111,13 +115,34 @@ export class GeminiImageProvider implements ImageProvider {
  * failure or when no image AI is configured — this call never fails.
  */
 export async function getImageForTelegramPost(input: ImageGenInput, appUrl: string): Promise<{ url: string; provider: string }> {
-  const config = await getResolvedAiConfig();
   const template = new TemplateRendererProvider();
 
-  let provider: ImageProvider = template;
-  if (config.imageProvider === "openai" && config.imageApiKey) provider = new OpenAiImageProvider(config.imageApiKey);
-  else if (config.imageProvider === "gemini" && config.imageApiKey) provider = new GeminiImageProvider(config.imageApiKey);
-  else if (config.imageProvider === "mock") provider = new MockImageProvider();
+  // A real photo (the seller's own upload, or a validated internet match
+  // from lib/ai/product-image-search.ts) ALWAYS wins over any generative
+  // "invent an image from a text prompt" provider. Text-to-image generation
+  // has no idea what the seller's actual product looks like — for a known,
+  // photographable item (a phone, shoes, clothing...) it can only guess,
+  // which means a wrong shape, wrong color, or a different product
+  // entirely: exactly the "badly redrawn/fake" preview this guards against.
+  // The template renderer never repaints the photo — it only frames/
+  // presents it (see lib/preview/render-card.tsx).
+  if (input.productImageUrl) {
+    const url = await template.generate(input, appUrl);
+    return { url, provider: "template" };
+  }
+
+  // No real photo at all (no upload, no confident internet match). Even
+  // here, a blind text-to-image generator (OpenAiImageProvider /
+  // GeminiImageProvider) is NOT used: it would have to invent the product
+  // from nothing, which is exactly the "nonsense image" this pipeline must
+  // never show a seller. The clean, honest, category-themed template
+  // fallback (a typographic poster with a soft category glyph — see
+  // lib/preview/render-card.tsx) is used instead. Those provider classes
+  // stay defined/exported as an available "System B" building block for a
+  // possible future feature that explicitly wants generated art elsewhere;
+  // they're just never reached from this pipeline.
+  const config = await getResolvedAiConfig();
+  const provider: ImageProvider = config.imageProvider === "mock" ? new MockImageProvider() : template;
 
   // Belt-and-suspenders: even though each provider's own fetch is bounded
   // (see IMAGE_TIMEOUT_MS above), race the whole attempt too, so a provider

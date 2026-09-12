@@ -84,7 +84,8 @@ async function tryHandleConnectCommand(db: SupabaseClient, message: TgMessage): 
     const lang = (await getLanguage(db, shop.telegram_owner_id)) ?? "uz";
     await sendMessage(
       shop.telegram_owner_id,
-      t(lang, "channelPost.connectCodeSuccess", message.chat.title ?? message.chat.username ?? String(message.chat.id), shop.name)
+      t(lang, "channelPost.connectCodeSuccess", message.chat.title ?? message.chat.username ?? String(message.chat.id), shop.name),
+      { parseMode: null }
     );
   }
 
