@@ -33,8 +33,12 @@ export type PostEditField = "name" | "price" | "description" | "delivery" | "con
 
 export interface PostDraft {
   imageUrl?: string;
+  /** No photo was found: one the seller sends at the style picker is still used. */
+  awaitingPhoto?: boolean;
   name?: string;
   price?: number;
+  /** "USD" when the seller priced in dollars; defaults to UZS. */
+  currency?: string;
   oldPrice?: number;
   description?: string;
   sizes?: string[];

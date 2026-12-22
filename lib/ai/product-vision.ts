@@ -1,5 +1,5 @@
 import { getResolvedAiConfig } from "./settings";
-import { assertNotInQuotaBackoff, geminiModel, noteGeminiResponse } from "./text-client";
+import { geminiGenerate } from "./text-client";
 import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
 
 const VISION_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 12_000;
@@ -33,7 +33,6 @@ export async function identifyProductNameFromImage(imageUrl: string, hintName: s
   if (config.textProvider !== "gemini" || !config.textApiKey) return null;
 
   try {
-    assertNotInQuotaBackoff(config.textApiKey, "photo name lookup");
     const imgRes = await fetchWithTimeout(imageUrl, {}, VISION_TIMEOUT_MS);
     if (!imgRes.ok) return null;
     const buf = Buffer.from(await imgRes.arrayBuffer());
@@ -48,29 +47,14 @@ If the seller's text already looks complete, reply with it unchanged.
 If you are not confident about the exact model from the photo, reply with exactly: UNKNOWN
 Output ONLY the product name or UNKNOWN — no explanation, no markdown, no punctuation.`;
 
-    const model = geminiModel();
-    const res = await fetchWithTimeout(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${config.textApiKey}`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: base64 } }] }],
-          generationConfig: { thinkingConfig: { thinkingBudget: -1 }, maxOutputTokens: 30 },
-        }),
-      },
-      VISION_TIMEOUT_MS
-    );
-    noteGeminiResponse(config.textApiKey, res);
-    if (!res.ok) {
-      console.warn(`[vision] Gemini image read failed (${res.status}), keeping the seller's own text +${Date.now() - start}ms`);
-      return null;
-    }
-    const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-    const text = json.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text ?? "")
-      .join("")
-      .trim();
+    const text = (
+      await geminiGenerate({
+        apiKey: config.textApiKey,
+        parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: base64 } }],
+        timeoutMs: 8_000,
+        label: "photo name lookup",
+      })
+    ).trim();
 
     if (!text || /^unknown$/i.test(text)) {
       console.log(`[vision] not confident enough, keeping the seller's own text +${Date.now() - start}ms`);

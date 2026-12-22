@@ -11,6 +11,8 @@ export interface CardInput {
   oldPrice: number | null;
   currency: string;
   imageUrl: string | null;
+  /** Internet photo: shown whole (never cropped) on a light background. */
+  imageIsSample?: boolean;
   style: TelegramPostStyle;
   /** Drives the eyebrow icon/label and no-image glyph — see lib/preview/category-visuals.ts. */
   category?: string | null;
@@ -196,27 +198,29 @@ export function renderProductCard(input: CardInput): ImageResponse {
             soft bottom scrim that blends the photo into the text panel
             below, instead of a hard full-bleed edge that read as a rough
             template cutoff. */}
-        <div style={{ display: "flex", width: "100%", height: imageHeight, position: "relative", borderRadius: 32, overflow: "hidden" }}>
+        <div style={{ display: "flex", width: "100%", height: imageHeight, position: "relative", borderRadius: 32, overflow: "hidden", background: input.imageIsSample ? "#ffffff" : "transparent" }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={input.imageUrl}
             alt=""
             width={WIDTH - PAD * 2}
             height={imageHeight}
-            style={{ objectFit: "cover", width: "100%", height: "100%" }}
+            style={{ objectFit: input.imageIsSample ? "contain" : "cover", width: "100%", height: "100%" }}
           />
 
-          <div
-            style={{
-              display: "flex",
-              position: "absolute",
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: "40%",
-              background: `linear-gradient(to bottom, rgba(0,0,0,0), ${s.scrimColor})`,
-            }}
-          />
+          {!input.imageIsSample && (
+            <div
+              style={{
+                display: "flex",
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: "40%",
+                background: `linear-gradient(to bottom, rgba(0,0,0,0), ${s.scrimColor})`,
+              }}
+            />
+          )}
 
           {eyebrow && (
             <div style={{ display: "flex", position: "absolute", top: 28, left: 28 }}>

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateTelegramCaption } from "@/lib/ai/telegram-caption-generator";
 import { getImageForTelegramPost } from "@/lib/ai/image-provider";
-import { researchProduct } from "@/lib/ai/product-research";
+import { isSampleImage } from "@/lib/ai/sample-image";
 import { sendMessage, sendPhoto } from "./api";
 import { startGenerationTimer, type GenerationTimer } from "./generation-timer";
 import type { Product, TelegramPost, TelegramPostStyle } from "@/types";
@@ -56,8 +56,7 @@ export interface GenerateOptions {
  *    generation_started_at BEFORE any slow work starts, for both a
  *    brand-new post and a regenerate — so a stuck/crashed attempt is always
  *    a real, detectable row (see findStaleGeneration()).
- *  - Research (lib/ai/product-research.ts) and every AI/image provider call
- *    already have their own hard timeouts and fall back to
+ *  - Every AI/image provider call has its own hard timeout and falls back to
  *    deterministic/local alternatives internally — this function's own
  *    try/catch/finally is a LAST-RESORT safety net, only reached if
  *    something genuinely unexpected throws (e.g. a DB write failure).
@@ -66,10 +65,6 @@ export interface GenerateOptions {
  *  - If /cancel marked this same row CANCELLED_BY_USER while we were
  *    working, we don't clobber that back to "ready" — we throw
  *    GenerationCancelledError so the caller sends nothing further.
- *
- * Product research only runs once per product and is cached on
- * products.researched_facts — regenerating a caption or switching styles
- * reuses it instead of paying for another Gemini call every time.
  */
 export async function generateTelegramPost(
   db: SupabaseClient,
@@ -166,27 +161,6 @@ export async function generateTelegramPost(
       return url;
     });
 
-    let researchedFacts = product.researched_facts ?? [];
-    if (researchedFacts.length === 0 && !existingPostId) {
-      // Research is entirely optional — researchProduct() has its own
-      // (short) budget and never throws upward; a timeout/failure just
-      // means we continue with the seller's own information.
-      await progress(25);
-      timer.mark("research started");
-      const research = await researchProduct({
-        productName: product.name,
-        color: product.colors[0] ?? null,
-        category: product.category,
-        language,
-        sellerDescription: product.description,
-        sellerDelivery: product.delivery_info,
-      });
-      timer.mark("research completed");
-      researchedFacts = research.facts;
-      if (researchedFacts.length > 0) {
-        await db.from("products").update({ researched_facts: researchedFacts }).eq("id", product.id);
-      }
-    }
     await progress(50);
 
     timer.mark(wantText ? "gemini caption started" : "gemini caption skipped (cached)");
@@ -204,9 +178,9 @@ export async function generateTelegramPost(
             sellerContact: product.seller_contact,
             category: product.category,
             brandName: product.brand_name,
-            researchedFacts,
             selectedStyle: style,
             language,
+            imageIsSample: isSampleImage(image),
           })
         : Promise.resolve({
             headline: existingPost?.headline ?? "",
@@ -229,7 +203,7 @@ export async function generateTelegramPost(
       job_type: "telegram_caption",
       status: "ready",
       provider: captionResult.provider,
-      input: { style, language, researchedFacts },
+      input: { style, language },
       output: captionResult,
       completed_at: new Date().toISOString(),
     });

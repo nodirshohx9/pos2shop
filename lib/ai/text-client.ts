@@ -3,7 +3,7 @@ import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
 
 // No external AI call may wait forever — every fetch below is bounded by
 // this. On timeout the fetch is aborted and rejects, so callers' existing
-// try/catch (callTextAi, product-research.ts) fall back immediately instead
+// try/catch (callTextAi) fall back immediately instead
 // of hanging. Overridable via env for testing; 15s default per spec.
 const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 12_000;
 
@@ -75,61 +75,152 @@ export function geminiModel(): string {
   return process.env.GEMINI_TEXT_MODEL || "gemini-3.6-flash";
 }
 
-// A single product generation can trigger several Gemini calls (research's
-// grounded + plain attempts, the caption, an internet photo search) within
-// a few seconds — enough on its own to exhaust a tight free-tier per-minute
-// quota. Once ANY call on a given key comes back 429, remember it for a
-// short window and skip (not attempt-and-fail) every OTHER call ON THAT SAME
-// KEY during that window — this doesn't get more quota, but it stops digging
-// the hole deeper. Keyed per API key (not global) so that once the text and
-// image steps use separate keys/quota pools, a 429 on one never blocks the
-// other.
+/** Used whenever the configured model is out of quota, overloaded, retired or too slow. */
+const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
+
+export function geminiModelChain(): string[] {
+  return [...new Set([geminiModel(), GEMINI_FALLBACK_MODEL])];
+}
+
+// A 429 is remembered for that exact key+model pair only, so an exhausted
+// quota on one model (or one key) never blocks the fallback model or another
+// feature that runs on its own key.
 const QUOTA_BACKOFF_MS = 60_000;
 const quotaBackoffUntil = new Map<string, number>();
 
-function keyLabel(apiKey: string): string {
-  return apiKey.length > 6 ? `...${apiKey.slice(-6)}` : "key";
+/** Statuses where another model is worth trying; anything else (bad key, bad request) fails the same way everywhere. */
+const FALLBACK_STATUSES = new Set([404, 429, 500, 502, 503, 504]);
+
+export type GeminiPart = { text: string } | { inline_data: { mime_type: string; data: string } };
+
+export interface GeminiRequest {
+  apiKey: string;
+  parts: GeminiPart[];
+  system?: string;
+  /** Ask for an application/json response. */
+  json?: boolean;
+  /** Hard cap for one model attempt. */
+  timeoutMs?: number;
+  /** Hard cap for all attempts together. */
+  totalTimeoutMs?: number;
+  /** Used in logs only. */
+  label: string;
+  /** Model order to try; defaults to the configured model, then the fallback. */
+  models?: string[];
 }
 
-export function assertNotInQuotaBackoff(apiKey: string, label: string) {
-  const remainingMs = (quotaBackoffUntil.get(apiKey) ?? 0) - Date.now();
-  if (remainingMs > 0) {
-    throw new Error(`Gemini quota backoff active (${Math.ceil(remainingMs / 1000)}s left) — skipping ${label} instead of repeating a call that just failed on quota.`);
-  }
+// Optional primary provider: Experiential Labs, an OpenAI-compatible gateway
+// with a free daily allowance. Active only when EXPERIENTIAL_API_KEY is set;
+// any failure falls through to Gemini below. Its free plan stores and licenses
+// de-identified request content, so sellers' phone numbers and @handles are
+// removed before anything is sent — the model never needs them.
+const EXPERIENTIAL_URL = "https://api.experientiallabs.ai/v1/chat/completions";
+
+export function redactContacts(text: string): string {
+  return text.replace(/@[A-Za-z0-9_]{4,32}/g, "[contact]").replace(/\+?998[\s-]?\d{2}[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}/g, "[phone]");
 }
 
-export function noteGeminiResponse(apiKey: string, res: Response) {
-  if (res.status === 429) {
-    quotaBackoffUntil.set(apiKey, Date.now() + QUOTA_BACKOFF_MS);
-    console.warn(`[ai] Gemini quota exceeded for key ${keyLabel(apiKey)} — backing off its calls for ${QUOTA_BACKOFF_MS / 1000}s.`);
-  }
+async function experientialGenerate(apiKey: string, request: GeminiRequest, timeoutMs: number): Promise<string> {
+  const content = request.parts.map((p) =>
+    "text" in p
+      ? { type: "text", text: redactContacts(p.text) }
+      : { type: "image_url", image_url: { url: `data:${p.inline_data.mime_type};base64,${p.inline_data.data}` } }
+  );
+  const res = await fetch(EXPERIENTIAL_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model: process.env.EXPERIENTIAL_MODEL || "gpt-6-luna",
+      messages: [...(request.system ? [{ role: "system", content: request.system }] : []), { role: "user", content }],
+      ...(request.json ? { response_format: { type: "json_object" } } : {}),
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`Experiential ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const body = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  return body.choices?.[0]?.message?.content ?? "";
 }
+
+/**
+ * The single place every Gemini call goes through: tries the configured
+ * model, then GEMINI_FALLBACK_MODEL on 429/404/5xx/timeout. Throws when no
+ * model produced text — callers fall back to their deterministic path.
+ */
+export async function geminiGenerate(request: GeminiRequest): Promise<string> {
+  const { apiKey, parts, system, json, label } = request;
+  const perAttemptMs = request.timeoutMs ?? AI_TIMEOUT_MS;
+  const deadline = Date.now() + (request.totalTimeoutMs ?? perAttemptMs * 2);
+  let lastError = "no model available";
+
+  const experientialKey = process.env.EXPERIENTIAL_API_KEY;
+  if (experientialKey) {
+    try {
+      const answer = await experientialGenerate(experientialKey, request, Math.min(perAttemptMs, deadline - Date.now()));
+      if (answer.trim()) return answer;
+    } catch (err) {
+      console.warn(`[ai] ${label}: Experiential failed (${(err as Error).message.slice(0, 120)}), using Gemini`);
+    }
+  }
+
+  for (const model of request.models ?? geminiModelChain()) {
+    const backoffKey = `${apiKey}|${model}`;
+    const backoffMs = (quotaBackoffUntil.get(backoffKey) ?? 0) - Date.now();
+    if (backoffMs > 0) {
+      lastError = `${model}: quota backoff (${Math.ceil(backoffMs / 1000)}s left)`;
+      continue;
+    }
+
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 1_000) break;
+
+    try {
+      // AbortSignal.timeout also bounds reading the body, not just the headers.
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          // Key in a header, not the URL, so it can never end up in an error message or a proxy log.
+          headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+          // No thinkingConfig: each model's own default is accepted by both,
+          // while an explicit budget is model-specific (0 is a 400 on 3.6-flash).
+          body: JSON.stringify({
+            ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+            contents: [{ role: "user", parts }],
+            ...(json ? { generationConfig: { responseMimeType: "application/json" } } : {}),
+          }),
+          signal: AbortSignal.timeout(Math.min(perAttemptMs, remainingMs)),
+        }
+      );
+
+      if (!res.ok) {
+        const message = `Gemini(${model}) ${res.status}: ${(await res.text()).slice(0, 300)}`;
+        if (!FALLBACK_STATUSES.has(res.status)) throw new GeminiFatalError(message);
+        if (res.status === 429) quotaBackoffUntil.set(backoffKey, Date.now() + QUOTA_BACKOFF_MS);
+        lastError = message;
+        console.warn(`[ai] ${label}: ${model} returned ${res.status}, trying the next model`);
+        continue;
+      }
+
+      const body = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+      const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+      if (text.trim()) return text;
+      lastError = `Gemini(${model}) returned an empty response`;
+    } catch (err) {
+      if (err instanceof GeminiFatalError) throw err;
+      // Timeout or network failure.
+      lastError = `Gemini(${model}): ${(err as Error).message}`;
+      console.warn(`[ai] ${label}: ${model} failed (${(err as Error).message}), trying the next model`);
+    }
+  }
+
+  throw new Error(lastError);
+}
+
+class GeminiFatalError extends Error {}
 
 async function callGemini(apiKey: string, system: string, user: string): Promise<string> {
-  assertNotInQuotaBackoff(apiKey, "caption generation");
-  const model = geminiModel();
-  const res = await fetchWithTimeout(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: user }] }],
-        // thinkingBudget: 0 (fully disabling "thinking") is REJECTED by this
-        // model with a 400 INVALID_ARGUMENT — verified live. -1 ("dynamic",
-        // the model decides its own budget) is the fastest setting that's
-        // actually accepted; AI_TIMEOUT_MS + the mock-caption fallback above
-        // absorb whatever extra latency that still costs.
-        generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingBudget: -1 } },
-      }),
-    },
-    AI_TIMEOUT_MS
-  );
-  noteGeminiResponse(apiKey, res);
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-  return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+  // Worst case 24s for both models together, which keeps a whole generation under ~30s.
+  return geminiGenerate({ apiKey, system, parts: [{ text: user }], json: true, totalTimeoutMs: 24_000, label: "text generation" });
 }
 
 /**
@@ -162,59 +253,6 @@ export async function pingGemini(apiKey: string): Promise<{ ok: boolean; latency
   } catch (err) {
     return { ok: false, latencyMs: Date.now() - start, error: (err as Error).message };
   }
-}
-
-/**
- * Gemini call WITH Google Search grounding, for product research. Search
- * grounding is incompatible with Gemini's JSON response-mime-type, so this
- * asks for plain text and the caller treats the result as a short freeform
- * research note, not structured data. Throws on any failure (quota, tool
- * unsupported on this key/tier, network) — callers must catch this and fall
- * back to ungrounded research or skip research entirely; grounding is never
- * required for the bot to work.
- */
-export async function callGeminiWithSearch(apiKey: string, prompt: string): Promise<string> {
-  assertNotInQuotaBackoff(apiKey, "grounded search");
-  const model = geminiModel();
-  const res = await fetchWithTimeout(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        tools: [{ google_search: {} }],
-        generationConfig: { thinkingConfig: { thinkingBudget: -1 } },
-      }),
-    },
-    AI_TIMEOUT_MS
-  );
-  noteGeminiResponse(apiKey, res);
-  if (!res.ok) throw new Error(`Gemini(search) ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-  return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-}
-
-/** Plain (non-grounded) Gemini text call — used as the research fallback. */
-export async function callGeminiPlain(apiKey: string, prompt: string): Promise<string> {
-  assertNotInQuotaBackoff(apiKey, "plain research fallback");
-  const model = geminiModel();
-  const res = await fetchWithTimeout(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { thinkingConfig: { thinkingBudget: -1 } },
-      }),
-    },
-    AI_TIMEOUT_MS
-  );
-  noteGeminiResponse(apiKey, res);
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-  return json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
 }
 
 /** Strips a ```json fence if the model added one despite instructions not to. */

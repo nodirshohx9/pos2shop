@@ -1,5 +1,7 @@
 import { NextRequest } from "next/server";
 import { renderProductCard } from "@/lib/preview/render-card";
+import { isSampleImage } from "@/lib/ai/sample-image";
+import { fetchImage } from "@/lib/ai/remote-image";
 import type { TelegramPostStyle } from "@/types";
 
 export const runtime = "nodejs";
@@ -20,7 +22,14 @@ export async function GET(req: NextRequest) {
   const oldPrice = params.get("oldPrice") ? Number(params.get("oldPrice")) : null;
   const currency = params.get("currency") || "UZS";
   const brand = params.get("brand") || null;
-  const image = params.get("image") || null;
+  let image = params.get("image") || null;
+  const imageIsSample = isSampleImage(image);
+  if (image && imageIsSample) {
+    // A third-party host can vanish or refuse the renderer's own fetch — load it
+    // here so a dead link becomes the no-photo card instead of a broken one.
+    const fetched = await fetchImage(image, 6_000);
+    image = fetched ? `data:${fetched.mimeType};base64,${fetched.data.toString("base64")}` : null;
+  }
   const style = (params.get("style") as TelegramPostStyle) || "premium";
   const category = params.get("category") || null;
   const colorLabel = params.get("color") || null;
@@ -32,6 +41,7 @@ export async function GET(req: NextRequest) {
     oldPrice,
     currency,
     imageUrl: image,
+    imageIsSample,
     style,
     category,
     colorLabel,

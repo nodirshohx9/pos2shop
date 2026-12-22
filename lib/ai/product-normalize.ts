@@ -19,6 +19,8 @@
  * safe behavior when the input is too thin to name a precise model.
  */
 
+import { stripTrailingColors } from "./seller-specs";
+
 export type ProductCategory = "smartphone" | "footwear" | "clothing" | "electronics" | "accessory" | "beauty" | "home" | "other";
 
 /**
@@ -67,8 +69,17 @@ const TRAILING_FIELD_NOISE = /\b(rangi|rang|colou?r|цвет|narxi|narx|price|ц
 // max nomi" (a seller habitually appending the field word at the end).
 const TRAILING_LABEL_ONLY = /\s+(nomi|nom|modeli|model)\s*$/i;
 
+// The same idea for spec words, and for values that are never part of a title
+// (memory, battery percent) — each gets its own labeled line in the caption.
+const SPEC_FIELD_NOISE =
+  /(?<![\p{L}\p{N}])(?:xotira|batareya|akkumulyator|holati|karobka|quti|kafolat|garantiya|hujjat|material|operativ\p{L}*|protsess\p{L}*|video\s*karta|videokarta|o'lcham\p{L}*)(?![\p{L}\p{N}])/iu;
+const SPEC_VALUES = /(?<![\p{L}\p{N}])(?:\d{1,2}\s*\/\s*\d{2,4}(?:\s*(?:gb|гб))?|\d{1,4}\s*(?:gb|tb|гб|тб)|\d{2,3}\s*%)(?![\p{L}\p{N}])/giu;
+
+/** "40,41,42 razmer" — the numbers belong to the size line, not the title. */
+const SIZES_BEFORE_KEYWORD = /(?<![\p{L}\p{N}])\d{2}(?:\s*[,/–-]\s*\d{2})*\s*(?=(?:razmer|размер|size|o'lcham))/giu;
+
 function cleanProductTitle(raw: string): string {
-  let text = raw.trim();
+  let text = raw.trim().replace(/[ʻʼ’‘`´]/g, "'");
 
   // Strip leading field-label noise, alternating both forms, a few rounds —
   // handles "nomi iphone...", "rangi qora nike...", and even both combined.
@@ -78,10 +89,19 @@ function cleanProductTitle(raw: string): string {
     text = stripped.trim();
   }
 
+  text = text.replace(SIZES_BEFORE_KEYWORD, "");
+
   const noiseMatch = text.match(TRAILING_FIELD_NOISE);
   if (noiseMatch && noiseMatch.index !== undefined && noiseMatch.index > 0) {
     text = text.slice(0, noiseMatch.index);
   }
+
+  for (const cut of [SPEC_FIELD_NOISE, /[;\n]|,(?!\d)|(?<!\d),/]) {
+    const index = text.match(cut)?.index;
+    if (index && /\p{L}/u.test(text.slice(0, index))) text = text.slice(0, index);
+  }
+  text = text.replace(SPEC_VALUES, " ").replace(/\s{2,}/g, " ").trim();
+  text = stripTrailingColors(text);
 
   text = text.replace(TRAILING_LABEL_ONLY, "");
 
@@ -151,8 +171,8 @@ interface BrandCatalogEntry {
 const BRAND_CATALOG: BrandCatalogEntry[] = [
   { brand: "Apple", productLine: "iPhone", category: "smartphone", match: /\biphones?\b/i },
   { brand: "Apple", productLine: "iPad", category: "electronics", match: /\bipads?\b/i },
-  { brand: "Apple", productLine: "MacBook", category: "electronics", match: /\bmacbook(?:\s*(?:air|pro))?\b/i },
-  { brand: "Apple", productLine: "AirPods", category: "electronics", match: /\bairpods?(?:\s*(?:pro|max))?\b/i },
+  { brand: "Apple", productLine: "MacBook", category: "electronics", match: /\bmacbook\b/i },
+  { brand: "Apple", productLine: "AirPods", category: "electronics", match: /\bairpods?\b/i },
   { brand: "Apple", productLine: "Apple Watch", category: "accessory", match: /\bapple\s*watch\b/i },
   { brand: "Samsung", productLine: "Galaxy", category: "smartphone", match: /\bgalaxy\b|\bsamsung\b/i },
   { brand: "Xiaomi", productLine: "Redmi", category: "smartphone", match: /\bredmi\b/i },

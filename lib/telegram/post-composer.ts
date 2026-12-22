@@ -3,7 +3,7 @@ import { editMessageText, inlineKeyboard, sendMessage, sendPhoto } from "./api";
 import { getSession, setSession, clearSession } from "./session";
 import { resolveMessagePhotoUrl } from "./photo-utils";
 import { extractProduct } from "@/lib/ai";
-import { findProductImageUrl } from "@/lib/ai/product-image-search";
+import { findProductImageUrl, hasSpecificModel } from "@/lib/ai/product-image-search";
 import { identifyProductNameFromImage, looksLikeIncompleteName } from "@/lib/ai/product-vision";
 import { normalizeProductName } from "@/lib/ai/product-normalize";
 import { upsertManualProduct } from "@/lib/products/manual";
@@ -107,6 +107,7 @@ function mergeParsedIntoDraft(draft: PostDraft, text: string): PostDraft {
     ...draft,
     name: draft.name || parsedName,
     price: draft.price ?? parsed.price ?? undefined,
+    currency: draft.currency ?? (parsed.price !== null ? parsed.currency ?? undefined : undefined),
     oldPrice: draft.oldPrice ?? parsed.oldPrice ?? undefined,
     colors: draft.colors?.length ? draft.colors : parsed.colors,
     sizes: draft.sizes?.length ? draft.sizes : parsed.sizes,
@@ -120,8 +121,19 @@ function mergeParsedIntoDraft(draft: PostDraft, text: string): PostDraft {
     // turn whatever's genuinely new in here into properly labeled feature
     // lines itself (RAM/storage/CPU/panel type/material/...), while
     // ignoring whatever just repeats the structured fields above.
-    description: draft.description || text,
+    description: appendSellerText(draft.description, text),
   };
+}
+
+/**
+ * Keeps every raw message the seller sent, in order — the caption reads all
+ * attributes from it, so a detail typed in a follow-up answer is never lost.
+ */
+function appendSellerText(description: string | undefined, text: string): string {
+  const addition = text.trim();
+  if (!description) return addition;
+  if (!addition || description.split("\n").includes(addition)) return description;
+  return `${description}\n${addition}`;
 }
 
 /**
@@ -138,12 +150,17 @@ async function askContact(db: SupabaseClient, chatId: number, telegramUserId: nu
   await sendMessage(chatId, t(lang, "composer.askContact"));
 }
 
+/** Shows the style picker. While it is up, a photo the seller sends is still accepted (see handleComposerPhoto). */
+async function sendStylePicker(chatId: number, lang: Lang) {
+  await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
+}
+
 /** Photo-choice question (or straight to the style picker if a photo was already given) — the last step once name/price/contact are settled. */
 async function proceedToPhotoOrStyle(db: SupabaseClient, chatId: number, telegramUserId: number, lang: Lang, draft: PostDraft) {
   await setSession(db, telegramUserId, { state: "idle", data: { postDraft: draft } });
 
   if (draft.imageUrl) {
-    await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
+    await sendStylePicker(chatId, lang);
     return;
   }
 
@@ -202,32 +219,36 @@ async function proceedAfterInput(db: SupabaseClient, chatId: number, telegramUse
 /**
  * "🖼 Rasm bilan" / "🚫 Rasmsiz" — the seller didn't upload a photo, so this
  * decides whether the post needs one at all. "With photo" triggers a
- * best-effort, validated internet search (findProductImageUrl) using the
- * name/color already collected; if nothing confident and real is found, it
- * falls back to the plain no-image template exactly like every other
- * optional AI step here — never blocks, never fabricates.
+ * vision-verified internet search (findProductImageUrl) using the name/color
+ * already collected; if nothing is verified, the seller is told so and can
+ * send their own photo or continue with the no-image template.
  */
 export async function handlePhotoChoiceCallback(db: SupabaseClient, wantsPhoto: boolean, chatId: number, telegramUserId: number, lang: Lang) {
   const session = await getSession(db, telegramUserId);
   const draft = session.data.postDraft ?? {};
 
-  // Only search the internet for a photo when we recognized an EXACT model
-  // (e.g. "Apple iPhone 17 Pro Max") — for a generic/unknown name ("iphone",
-  // "telefon") there is no single right photo to find, and searching would
-  // risk showing a specific model/color that isn't actually this seller's
-  // product (see lib/ai/product-normalize.ts). Those cases fall back to the
-  // category-themed preview template instead of a wrong real photo.
-  if (wantsPhoto && draft.name && draft.nameConfidence === "exact") {
-    await sendMessage(chatId, t(lang, "composer.searchingPhoto"));
-    const found = await findProductImageUrl({ productName: draft.name, color: draft.colors?.[0] ?? null, category: draft.category ?? null });
-    if (found) {
-      await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, imageUrl: found } } });
-    }
-  } else if (wantsPhoto) {
-    console.log(`[preview] skipping photo search (confidence=${draft.nameConfidence ?? "unknown"}) — using themed template instead`);
+  if (!wantsPhoto) {
+    await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, awaitingPhoto: false } } });
+    await sendStylePicker(chatId, lang);
+    return;
   }
 
-  await sendMessage(chatId, t(lang, "composer.chooseStyle"), { replyMarkup: styleKeyboard("composer:style") });
+  // Search only for a specific model: for a bare "iphone" or "krossovka" there
+  // is no single right photo, and a random one would misrepresent the product.
+  let found: string | null = null;
+  if (draft.name && (draft.nameConfidence === "exact" || hasSpecificModel(draft.name))) {
+    await sendMessage(chatId, t(lang, "composer.searchingPhoto"));
+    found = await findProductImageUrl({ productName: draft.name, color: draft.colors?.[0] ?? null, category: draft.category ?? null });
+  } else {
+    console.log(`[preview] skipping photo search, no specific model (confidence=${draft.nameConfidence ?? "unknown"})`);
+  }
+
+  await setSession(db, telegramUserId, {
+    state: "idle",
+    data: { postDraft: { ...draft, imageUrl: found ?? draft.imageUrl, awaitingPhoto: !found } },
+  });
+  if (!found) await sendMessage(chatId, t(lang, "composer.photoNotFound"));
+  await sendStylePicker(chatId, lang);
 }
 
 /** Handles a photo message while composing a post — the caption (if any) is parsed for every other field in one pass. Returns true if it consumed the message. */
@@ -237,7 +258,10 @@ export async function handleComposerPhoto(db: SupabaseClient, message: TgMessage
   if (!telegramUserId) return false;
 
   const session = await getSession(db, telegramUserId);
-  if (session.state !== "awaiting_post_input") return false;
+  const answering = ["awaiting_post_input", "awaiting_post_name", "awaiting_post_price", "awaiting_post_contact"].includes(session.state);
+  // The style picker is up and no photo was found — the seller sends their own.
+  const lateForStyle = session.state === "idle" && Boolean(session.data.postDraft?.awaitingPhoto);
+  if (!answering && !lateForStyle) return false;
 
   console.log("[post] image received");
   const imageUrl = await resolveMessagePhotoUrl(message);
@@ -254,7 +278,7 @@ export async function handleComposerPhoto(db: SupabaseClient, message: TgMessage
     if (identified) finalName = identified;
   }
 
-  await proceedAfterInput(db, chatId, telegramUserId, lang, { ...draft, name: finalName, imageUrl: imageUrl ?? draft.imageUrl });
+  await proceedAfterInput(db, chatId, telegramUserId, lang, { ...draft, name: finalName, imageUrl: imageUrl ?? draft.imageUrl, awaitingPhoto: false });
   return true;
 }
 
@@ -325,7 +349,9 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
       await sendMessage(chatId, t(lang, "connect.nameTooShort"));
       return true;
     }
-    await proceedAfterInput(db, chatId, telegramUserId, lang, { ...draft, name: text });
+    // "iphone 15 pro 256gb qora" answers the question and carries specs too.
+    const withName = mergeParsedIntoDraft({ ...draft, name: text }, text);
+    await proceedAfterInput(db, chatId, telegramUserId, lang, withName);
     return true;
   }
 
@@ -336,12 +362,14 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
       await sendMessage(chatId, t(lang, "composer.priceRequired"));
       return true;
     }
-    const num = Number(text.replace(/[^\d]/g, ""));
+    // "20 million, rangi qora" must not be read by gluing all its digits together.
+    const parsedAnswer = extractProduct(text);
+    const num = parsedAnswer.price ?? Number(text.replace(/[^\d]/g, ""));
     if (!num) {
       await sendMessage(chatId, t(lang, "composer.invalidPrice"));
       return true;
     }
-    await proceedAfterInput(db, chatId, telegramUserId, lang, { ...draft, price: num });
+    await proceedAfterInput(db, chatId, telegramUserId, lang, mergeParsedIntoDraft({ ...draft, price: num }, text));
     return true;
   }
 
@@ -353,8 +381,12 @@ export async function handleComposerText(db: SupabaseClient, message: TgMessage,
       await sendMessage(chatId, t(lang, "composer.contactRequired"));
       return true;
     }
-    const contact = text.startsWith("@") || /^\+?\d/.test(text) ? text : `@${text}`;
-    await proceedToPhotoOrStyle(db, chatId, telegramUserId, lang, { ...draft, sellerContact: contact });
+    // "@seller garantiya 1 oy": only the handle/number is the contact.
+    const found = extractProduct(text).sellerContact;
+    const contact = found ?? (text.startsWith("@") || /^\+?\d/.test(text) ? text : `@${text}`);
+    // A bare handle is only the contact; a longer answer may carry more details.
+    const description = /\s/.test(text) && !/^\+?[\d\s-]+$/.test(text) ? appendSellerText(draft.description, text) : draft.description;
+    await proceedToPhotoOrStyle(db, chatId, telegramUserId, lang, { ...draft, description, sellerContact: contact });
     return true;
   }
 
@@ -392,12 +424,13 @@ async function applyEditAndRegenerate(
 
   const update: Record<string, unknown> = {};
   if (field === "price") {
-    const num = Number(value.replace(/[^\d]/g, ""));
+    const num = extractProduct(value).price ?? Number(value.replace(/[^\d]/g, ""));
     if (!num) {
       await sendMessage(chatId, t(lang, "composer.invalidPrice"));
       return;
     }
     update.price = num;
+    update.currency = extractProduct(value).currency ?? "UZS";
   } else if (field === "name") {
     if (value.length < 2) {
       await sendMessage(chatId, t(lang, "connect.nameTooShort"));
@@ -530,9 +563,11 @@ export async function sendPreview(chatId: number, lang: Lang, post: TelegramPost
   // entity"). The caption's own formatting is emoji/line-based, not
   // markdown syntax, so plain text loses nothing.
   const caption = post.caption ?? "";
-  if (post.preview_image_url) {
+  if (post.preview_image_url && caption.length <= 1024) {
     await sendPhoto(chatId, post.preview_image_url, { caption, parseMode: null, replyMarkup: inlineKeyboard(buttons) });
   } else {
+    // Longer than Telegram's photo caption limit: same split as publishing.
+    if (post.preview_image_url) await sendPhoto(chatId, post.preview_image_url);
     await sendMessage(chatId, caption, { parseMode: null, replyMarkup: inlineKeyboard(buttons) });
   }
 }
@@ -554,7 +589,7 @@ export async function handleInitialStyleCallback(db: SupabaseClient, style: Tele
     name: draft.name,
     price: draft.price,
     oldPrice: draft.oldPrice ?? null,
-    currency: "UZS",
+    currency: draft.currency ?? "UZS",
     description: draft.description ?? null,
     category: draft.category ?? null,
     sizes: draft.sizes ?? [],
@@ -579,6 +614,7 @@ export async function handleInitialStyleCallback(db: SupabaseClient, style: Tele
     product_images: draft.imageUrl ? [{ id: "", product_id: product.id, image_url: draft.imageUrl, sort_order: 0, telegram_file_id: null }] : [],
   };
 
+  draft.awaitingPhoto = false;
   await setSession(db, telegramUserId, { state: "idle", data: { postDraft: { ...draft, productId: product.id } } });
   await regenerateAndSend(db, chatId, telegramUserId, lang, fullProduct, style);
 

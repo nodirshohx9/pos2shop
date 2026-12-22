@@ -532,6 +532,11 @@ const MESSAGES = {
     ru: "🔎 Ищу подходящее фото в интернете...",
     en: "🔎 Searching the internet for a matching photo...",
   },
+  "composer.photoNotFound": {
+    uz: "😕 Aynan shu model va rangdagi aniq rasm topilmadi. Xohlasangiz, o'z rasmingizni hozir yuboring yoki rasmsiz davom etish uchun uslubni tanlang.",
+    ru: "😕 Точное фото этой модели и цвета не найдено. Можете прислать своё фото прямо сейчас или выбрать стиль и продолжить без фото.",
+    en: "😕 I couldn't find an exact photo of this model and color. You can send your own photo now, or pick a style to continue without one.",
+  },
   "composer.chooseStyle": {
     uz: "Post uslubini tanlang:",
     ru: "Выберите стиль поста:",

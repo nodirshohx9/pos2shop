@@ -1,4 +1,5 @@
 import { EMPTY_PARSED_PRODUCT, type ParsedProduct } from "./types";
+import { parseColors, parseSellerSpecs } from "./seller-specs";
 
 /**
  * Deterministic, regex/heuristic based extraction of structured product data
@@ -11,24 +12,6 @@ import { EMPTY_PARSED_PRODUCT, type ParsedProduct } from "./types";
  * Captions are typically Uzbek/Russian/English mixed, e.g.:
  *   "Nike Air Max\n750 000 so'm\n40-44 razmer\nToshkent bo'ylab dostavka bor\nBuyurtma uchun @sellername"
  */
-
-const DELIVERY_KEYWORDS = [
-  "dostavka",
-  "dastavka", // common colloquial spelling ("a" instead of "o")
-  "yetkazib berish",
-  "yetkazib beramiz",
-  "достав",
-  "delivery",
-  "shipping",
-];
-
-// A delivery keyword being present doesn't mean delivery IS available —
-// "dastavka yo'q" ("no delivery") must never be reported as available.
-const DELIVERY_NEGATION_WORDS = ["yo'q", "yoq", "yo`q", "mavjud emas", "bermaymiz", "qilmaymiz", "нет", "не достав"];
-function isDeliveryNegated(window: string): boolean {
-  const lower = window.toLowerCase();
-  return DELIVERY_NEGATION_WORDS.some((w) => lower.includes(w));
-}
 
 const CURRENCY_PATTERNS: Array<{ regex: RegExp; currency: string }> = [
   { regex: /\bso'?m\b|\bсум\b|\buzs\b/i, currency: "UZS" },
@@ -45,7 +28,24 @@ function normalizeNumber(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-function extractPrices(text: string): { price: number | null; oldPrice: number | null; currency: string | null } {
+/** Numbers that belong to a spec, a phone or a handle — never a price ("RTX 4050", "5000 mAh"). */
+const NOT_A_PRICE =
+  /@[a-zA-Z0-9_]+|\+?998[\s-]?\d{2}[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}|\b(?:rtx|gtx|rx|ryzen\s*\d|rayzn\s*\d|core\s*i\d)[\s-]*\d{3,5}|\d+\s*(?:mah|gb|mb|tb|hz)(?![a-z])|(?:d[oa]stavka|yetkazib(?:\s*berish)?|доставка|delivery)\s*[:\-]?\s*\d[\d\s.,]*(?:ming|so'?m|сум)?/gi;
+
+// "iPhone 15 850 000": the 15 is the model, not the start of the price. Only
+// cut it when a complete price follows, so "iPhone 850 000" stays 850 000.
+const MODEL_NUMBER_BEFORE_PRICE =
+  /\b(iphone|ipad|air\s*max|air\s*force|galaxy|redmi|poco|note|watch)\s+\d{1,3}(?=\s+(?:\d{1,3}(?:[ .,]\d{3})+|\d{4,}|\d+(?:[.,]\d+)?\s*(?:ming|mln|million|млн))(?![\d]))/gi;
+
+/** "9.5" mln is nine and a half; "1.500" / "1 500" ming is a grouped thousand. */
+function parseAmount(raw: string): number {
+  const compact = raw.replace(/\s/g, "");
+  if (/^\d{1,3}([.,]\d{3})+$/.test(compact)) return Number(compact.replace(/[.,]/g, ""));
+  return Number(compact.replace(",", "."));
+}
+
+function extractPrices(source: string): { price: number | null; oldPrice: number | null; currency: string | null } {
+  const text = source.replace(NOT_A_PRICE, " | ").replace(MODEL_NUMBER_BEFORE_PRICE, "$1 |");
   let currency: string | null = null;
   for (const { regex, currency: cur } of CURRENCY_PATTERNS) {
     if (regex.test(text)) {
@@ -55,10 +55,10 @@ function extractPrices(text: string): { price: number | null; oldPrice: number |
   }
 
   // "ming" (thousand in Uzbek) shorthand, e.g. "750 ming"
-  const mingMatch = text.match(/(\d[\d\s]{0,10})\s*ming/i);
+  const mingMatch = text.match(/((?:\d{1,3}(?:[ .,]\d{3})+|\d+(?:[.,]\d+)?))\s*ming/i);
   // "million"/"mln"/"млн" shorthand, e.g. "20 million", "1.5 mln" — a seller
   // writing "narxi 20 million" must produce 20 000 000, not a bare "20".
-  const millionMatch = text.match(/(\d[\d\s.,]{0,10})\s*(?:million|mln|млн)/i);
+  const millionMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:million|mln|млн)/i);
 
   // Numbers with 3+ digits, optionally grouped with spaces/commas/dots,
   // e.g. 750000 / 750 000 / 750,000
@@ -68,14 +68,11 @@ function extractPrices(text: string): { price: number | null; oldPrice: number |
     .map(normalizeNumber)
     .filter((n): n is number => n !== null && n >= 1000); // ignore small numbers (sizes, phone fragments)
 
-  if (mingMatch) {
-    const base = normalizeNumber(mingMatch[1]);
-    if (base !== null) numbers.unshift(base * 1000);
-  }
-  if (millionMatch) {
-    const base = normalizeNumber(millionMatch[1]);
-    if (base !== null) numbers.unshift(base * 1_000_000);
-  }
+  if (mingMatch) numbers.unshift(Math.round(parseAmount(mingMatch[1]) * 1000));
+  if (millionMatch) numbers.unshift(Math.round(parseAmount(millionMatch[1]) * 1_000_000));
+  // Dollar prices are short ("$120"), below the 4-digit rule above.
+  const dollar = text.match(/\$\s*(\d{2,6})(?![\d.,])|(?<![\d.,])(\d{2,6})\s*(?:\$|usd\b)/i);
+  if (dollar && numbers.length === 0) numbers.push(Number(dollar[1] ?? dollar[2]));
 
   if (numbers.length === 0) {
     return { price: null, oldPrice: null, currency };
@@ -95,7 +92,24 @@ function extractPrices(text: string): { price: number | null; oldPrice: number |
   return { price: numbers[0], oldPrice: null, currency };
 }
 
+/** "40-44" -> 40..44; "S, M" stays as written. */
+function expandSizes(value: string): string[] {
+  // "30x20" is one dimension, not two sizes.
+  if (/\d\s*[x×х*]\s*\d/i.test(value)) return [value];
+  const range = value.match(/^(\d{2})\s*(?:-|dan)\s*(\d{2})/);
+  if (range && Number(range[2]) > Number(range[1]) && Number(range[2]) - Number(range[1]) <= 15) {
+    return Array.from({ length: Number(range[2]) - Number(range[1]) + 1 }, (_, i) => String(Number(range[1]) + i));
+  }
+  return value.match(/\d{2}(?:[.,]5)?|(?<![A-Z])(?:XXXL|XXL|XL|XS|S|M|L)(?![A-Z])/g) ?? [];
+}
+
 function extractSizes(text: string): string[] {
+  // The labeled-attribute parser reads "40,41,42 razmer" correctly; the
+  // looser scan below is only for text it doesn't recognize.
+  const spec = parseSellerSpecs(text, "uz").find((s) => s.key === "size");
+  const parsed = spec ? expandSizes(spec.value) : [];
+  if (parsed.length) return parsed;
+
   const sizes = new Set<string>();
 
   // Range like "40-44" or "40—44"
@@ -125,63 +139,12 @@ function extractSizes(text: string): string[] {
   return Array.from(sizes);
 }
 
-const COLOR_WORDS: Record<string, string> = {
-  qora: "Qora",
-  black: "Black",
-  oq: "Oq",
-  white: "White",
-  qizil: "Qizil",
-  red: "Red",
-  kok: "Ko'k",
-  "ko'k": "Ko'k",
-  blue: "Blue",
-  yashil: "Yashil",
-  green: "Green",
-  sariq: "Sariq",
-  yellow: "Yellow",
-  kulrang: "Kulrang",
-  gray: "Gray",
-  grey: "Gray",
-  jigarrang: "Jigarrang",
-  brown: "Brown",
-  pushti: "Pushti",
-  pink: "Pink",
-};
-
-function extractColors(text: string): string[] {
-  const lower = text.toLowerCase();
-  const found = new Set<string>();
-  for (const [key, label] of Object.entries(COLOR_WORDS)) {
-    const re = new RegExp(`\\b${key}\\b`, "i");
-    if (re.test(lower)) found.add(label);
-  }
-  return Array.from(found);
-}
-
-function extractDelivery(text: string): { available: boolean; info: string | null } {
-  const lower = text.toLowerCase();
-  const hasKeyword = DELIVERY_KEYWORDS.some((k) => lower.includes(k.toLowerCase()));
-  if (!hasKeyword) return { available: false, info: null };
-
-  const lines = text.split("\n");
-  const line = lines.find((l) => DELIVERY_KEYWORDS.some((k) => l.toLowerCase().includes(k.toLowerCase())));
-
-  // A single-line caption ("iPhone 17 narxi ... dastavka yo'q murojaat
-  // @admin") means `line` IS the whole text — take just a short window
-  // around the keyword instead of the whole blob (name/price/contact and
-  // all) as the "delivery info".
-  let info: string | null;
-  if (line && lines.length === 1) {
-    const windowMatch = text.match(new RegExp(`(${DELIVERY_KEYWORDS.join("|")})[^@]{0,30}`, "i"));
-    info = windowMatch?.[0]?.trim() ?? null;
-  } else {
-    info = line?.trim() ?? null;
-  }
-
-  if (info && isDeliveryNegated(info)) {
-    return { available: false, info: null };
-  }
-  return { available: true, info };
+function extractDelivery(text: string, productName: string): { available: boolean; info: string | null } {
+  const spec = parseSellerSpecs(text, "uz", { productName }).find((s) => s.key === "delivery");
+  // "dastavka yo'q" mentions delivery but must never be reported as available.
+  if (!spec || spec.value === "yo'q") return { available: false, info: null };
+  // Keep the seller's own clause as the stored delivery text.
+  return { available: true, info: spec.clause || spec.value };
 }
 
 function extractSellerContact(text: string): string | null {
@@ -216,35 +179,33 @@ function extractPhone(text: string): string | null {
 // Anchors used to find where the product name ENDS in a single-line
 // caption ("iPhone 17 narxi 20 million rangi to'q sariq dastavka yo'q
 // murojaat @admin") — a seller typing everything as one sentence instead
-// of one field per line. Only whole keyword anchors, never bare numbers
-// (a product name routinely contains one, e.g. "iPhone 17", "Air Max 270").
-const NAME_STOP_KEYWORDS = /\b(narxi|narx|price|цена|rangi|rang|colou?r|цвет|razmer(?:i|lar)?|размер|size|dostavka|yetkazib\s*berish|delivery|достав|murojaat|murojat|contact|bog'lanish|aloqa|звони)\b/i;
+// of one field per line. Besides keywords: the first comma, a memory/percent
+// spec and a price-like number. Bare small numbers never cut (a product name
+// routinely contains one, e.g. "iPhone 17", "Air Max 270").
+const NAME_STOPS: RegExp[] = [
+  /(?<![\p{L}\p{N}])(?:narxi?|price|цена|rangi|rang|colou?r|цвет|razmer\p{L}*|размер|size|o['ʻʼ’‘]?lcham\p{L}*|d[oa]stavka|yetkazib|delivery|достав\p{L}*|murojaat|murojat|contact|bog['ʻʼ’‘]lanish|aloqa|звони|xotira|batareya|akkumulyator|holati|karobka|quti|kafolat|garantiya|operativ\p{L}*|protsess\p{L}*|video\s*karta|videokarta)(?![\p{L}\p{N}])/iu,
+  /@/,
+  /(?<![\p{L}\p{N}])\d{2}(?:\s*[,/–-]\s*\d{2})*\s*(?:razmer|размер|size|o['ʻʼ’‘]?lcham)/iu,
+  /(?<![\p{L}\p{N}])\d{1,2}\s*\/\s*\d{2,4}(?![\p{L}\p{N}])/u,
+  /[,;](?!\d)|(?<!\d),/,
+  /(?<![\p{L}\p{N}])(?:\d{1,2}\s*\/\s*)?\d{1,4}\s*(?:gb|tb|гб|%)/iu,
+  // Space-grouped prices are matched narrowly so "Air Max 270 850 000" keeps its 270.
+  /(?<![\p{L}\p{N}]|(?:rtx|gtx|rx|ryzen|core|iphone|redmi|poco|galaxy)\s)(?:\d{1,2} \d00 000|\d{1,3}(?: 000)+|\d{1,3}(?:[.,]\d{3})+|\d{5,9}|\d+(?:[.,]\d+)?\s*(?:mln|million|ming|so'm|\$)|\$\s*\d+)(?![\p{L}\p{N}])/iu,
+];
+
+function cutName(line: string): string {
+  const clean = line.replace(/^[^\p{L}\p{N}]+/u, "");
+  const cuts = NAME_STOPS.map((stop) => clean.match(stop)?.index).filter((i): i is number => typeof i === "number");
+  const candidate = cuts.length ? clean.slice(0, Math.min(...cuts)).replace(/[\s,;:.\-–—]+$/, "") : clean.trim();
+  return (candidate.length >= 2 ? candidate : clean).slice(0, 120).trim();
+}
 
 function guessName(text: string): string {
-  const lines = text
+  const first = text
     .split("\n")
     .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-  if (lines.length === 0) return "";
-
-  // The common, expected shape — one field per line — just uses line 1.
-  if (lines.length > 1) {
-    return lines[0].replace(/^[^\p{L}\p{N}]+/u, "").slice(0, 120).trim();
-  }
-
-  // A single line holding everything: cut the name off at the first
-  // recognized field keyword or an @contact handle, instead of treating
-  // the whole sentence (price, color, delivery and all) as the name.
-  const only = lines[0];
-  const stopMatch = only.match(NAME_STOP_KEYWORDS);
-  const atIndex = only.indexOf("@");
-  const cutPoints = [stopMatch?.index, atIndex >= 0 ? atIndex : undefined].filter((i): i is number => typeof i === "number");
-
-  if (cutPoints.length === 0) {
-    return only.replace(/^[^\p{L}\p{N}]+/u, "").slice(0, 120).trim();
-  }
-  const candidate = only.slice(0, Math.min(...cutPoints)).replace(/^[^\p{L}\p{N}]+/u, "").trim();
-  return (candidate.length >= 2 ? candidate : only).slice(0, 120).trim();
+    .find((l) => l.length > 0);
+  return first ? cutName(first) : "";
 }
 
 /**
@@ -257,10 +218,10 @@ export function extractProduct(rawCaption: string): ParsedProduct {
 
   const { price, oldPrice, currency } = extractPrices(text);
   const sizes = extractSizes(text);
-  const colors = extractColors(text);
-  const delivery = extractDelivery(text);
+  const colors = parseColors(text);
   const sellerContact = extractSellerContact(text) || extractPhone(text);
   const name = guessName(text);
+  const delivery = extractDelivery(text, name);
 
   // Description = everything after the first line, minus the contact handle.
   const rest = text.split("\n").slice(1).join("\n").replace(/@[a-zA-Z0-9_]{4,32}/g, "").trim();

@@ -5,6 +5,8 @@ import { startTimer } from "@/lib/telegram/perf";
 import type { TgUpdate } from "@/lib/telegram/types";
 
 export const runtime = "nodejs";
+// Caption writing and the photo search (with vision checks) can take ~25-30s.
+export const maxDuration = 60;
 
 /**
  * Single entry point for all Telegram updates. Configure this URL as your
